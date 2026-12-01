@@ -105,8 +105,9 @@
           <span class="w-2 h-2 rounded-full bg-[#043927]"></span>
           Sistema produzido por Alexsander da Costa
         </span>
-        <span id="loginCloudStatusBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-[#DCE5E2]">
-          Verificando conexão...
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
+          Portal Corporativo
         </span>
       </div>
     </div>
@@ -167,27 +168,6 @@
               <span>Acessar Painel Online</span>
             </button>
           </form>
-
-          <!-- Painel Expansível: Configurar Conexão Supabase -->
-          <div class="border border-[#DCE5E2] rounded-xl overflow-hidden">
-            <button type="button" onclick="document.getElementById('sbConfigCollapse').classList.toggle('hidden')" class="w-full px-3.5 py-2.5 bg-[#F4F7F6] hover:bg-emerald-50/60 flex items-center justify-between text-xs font-semibold text-[#043927] transition">
-              <span class="flex items-center gap-2"><i data-lucide="cloud-cog" class="w-4 h-4"></i> Configurar Conexão Supabase (URL e Anon Key)</span>
-              <i data-lucide="chevron-down" class="w-4 h-4"></i>
-            </button>
-            <div id="sbConfigCollapse" class="hidden p-3.5 bg-white border-t border-[#DCE5E2] space-y-2.5 text-xs">
-              <div>
-                <label class="block text-[11px] font-semibold text-[#4A635B] mb-1">Supabase Project URL</label>
-                <input id="cfgSbUrlInput" type="url" placeholder="https://seu-projeto.supabase.co" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#0F241D]" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-[#4A635B] mb-1">Supabase Anon Public Key</label>
-                <input id="cfgSbKeyInput" type="text" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#0F241D]" />
-              </div>
-              <button type="button" onclick="CloudSync.saveCredentialsFromUI('cfgSbUrlInput', 'cfgSbKeyInput')" class="w-full py-2 bg-[#065F46] hover:bg-[#043927] text-white font-semibold rounded-lg transition">
-                Salvar e Testar Conexão
-              </button>
-            </div>
-          </div>
 
           <!-- Acesso em Modo Local Offline -->
           <div class="pt-1 border-t border-[#DCE5E2]">
@@ -1012,10 +992,6 @@ CREATE TABLE IF NOT EXISTS financial_payments (
 
       initClient() {
         const { url, key } = this.getCredentials();
-        const urlInp = document.getElementById('cfgSbUrlInput');
-        const keyInp = document.getElementById('cfgSbKeyInput');
-        if (urlInp) urlInp.value = url;
-        if (keyInp) keyInp.value = key;
 
         if (url && key && window.supabase) {
           try {
@@ -1034,13 +1010,6 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       },
 
       updateStatusBadges(online, label) {
-        const loginBadge = document.getElementById('loginCloudStatusBadge');
-        if (loginBadge) {
-          loginBadge.textContent = label;
-          loginBadge.className = online
-            ? 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200'
-            : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-[#D97706] border border-amber-200';
-        }
         const sbBadge = document.getElementById('sidebarCloudBadge');
         if (sbBadge) {
           const activeCloud = online && !AppState.isOfflineMode && AppState.currentUser;
@@ -1394,8 +1363,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         this.clearFeedback();
 
         if (!CloudSync.isConnected || !CloudSync.client) {
-          document.getElementById('sbConfigCollapse').classList.remove('hidden');
-          return this.showFeedback('Configure primeiro a Project URL e a Anon Key do Supabase acima ou clique em "Acessar em Modo Local".');
+          return this.showFeedback('Serviço de autenticação online indisponível no momento. Verifique sua conexão ou clique em "Acessar em Modo Local".');
         }
 
         const email = document.getElementById('authEmail').value.trim();
@@ -1428,7 +1396,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       async handleResetPassword() {
         this.clearFeedback();
         if (!CloudSync.isConnected || !CloudSync.client) {
-          return this.showFeedback('Configure a conexão com o Supabase primeiro.');
+          return this.showFeedback('Serviço de recuperação de senha indisponível no momento.');
         }
         const email = document.getElementById('authEmail').value.trim();
         if (!email) {
@@ -4568,7 +4536,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
               </div>
               <div>
                 <label class="block text-[#6B7280] font-semibold mb-1">Supabase Anon Public Key</label>
-                <input id="settingsSbKey" type="text" value="${Utils.escapeHTML(creds.key)}" placeholder="eyJhbGciOiJIUzI1NiIs..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+                <input id="settingsSbKey" type="password" value="${Utils.escapeHTML(creds.key)}" placeholder="eyJhbGciOiJIUzI1NiIs..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
               </div>
               <div class="flex items-end gap-2">
                 <button type="button" onclick="CloudSync.saveCredentialsFromUI('settingsSbUrl', 'settingsSbKey')" class="flex-1 py-2 px-3 rounded-lg bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Salvar Conexão</button>
