@@ -4183,11 +4183,9 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       exportFinanceCSV() {
         const rows = AppState.financialPayments || [];
         if (rows.length === 0) return UI.toast('Sem dados financeiros para exportar.', 'error');
-        let csv = 'Data;Fornecedor;NF;Placa;Centro_Custo;Tipo_Servico;Descricao;Valor;Vencimento
-';
+        let csv = 'Data;Fornecedor;NF;Placa;Centro_Custo;Tipo_Servico;Descricao;Valor;Vencimento\n';
         rows.forEach(r => {
-          csv += `"${r.data}";"${r.fornecedor}";"${r.nf}";"${r.placa}";"${r.cc}";"${r.tipo}";"${r.desc}";"${r.valor}";"${r.venc}"
-`;
+          csv += `"${r.data}";"${r.fornecedor}";"${r.nf}";"${r.placa}";"${r.cc}";"${r.tipo}";"${r.desc}";"${r.valor}";"${r.venc}"\n`;
         });
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
