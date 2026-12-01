@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" translate="no">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="google" content="notranslate" />
   <title>DeLUNA FleetBI — Gestão de Frota, Manutenção e Sinistros</title>
 
   <!-- Fonte Corporativa Inter -->
@@ -67,6 +68,7 @@
   <!-- Inputs ocultos para upload -->
   <input type="file" id="excelFileInput" accept=".xlsx,.xls" class="hidden" />
   <input type="file" id="backupFileInput" accept=".json" class="hidden" />
+  <input type="file" id="financeFileInput" accept=".xlsx,.xls" class="hidden" />
 
   <!-- Container de Toasts -->
   <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
@@ -131,10 +133,8 @@
               <circle cx="23" cy="30" r="3" fill="#FFFFFF"/>
               <circle cx="30" cy="23" r="3" fill="#043927"/>
             </svg>
-            <div class="text-left leading-none">
-              <div class="text-2xl tracking-tight text-[#043927]">
-                <span class="font-light">De</span><span class="font-extrabold">LUNA</span>
-              </div>
+            <div class="text-left leading-none notranslate" translate="no">
+              <div class="text-2xl tracking-tight text-[#043927] notranslate" translate="no"><span class="font-normal">De</span><span class="font-extrabold">LUNA</span></div>
               <div class="text-[10px] font-medium text-[#4A635B] mt-0.5">Soluções em Transportes e Logística</div>
             </div>
           </div>
@@ -234,10 +234,8 @@
             <circle cx="23" cy="30" r="3" fill="#FFFFFF"/>
             <circle cx="30" cy="23" r="3" fill="#043927"/>
           </svg>
-          <div class="leading-none">
-            <div class="text-[20px] tracking-tight text-[#043927]">
-              <span class="font-light">De</span><span class="font-extrabold">LUNA</span>
-            </div>
+          <div class="leading-none notranslate" translate="no">
+            <div class="text-[20px] tracking-tight text-[#043927] notranslate" translate="no"><span class="font-normal">De</span><span class="font-extrabold">LUNA</span></div>
             <div class="text-[8.5px] font-medium text-[#6B7280] mt-0.5 tracking-tight">Soluções em Transportes e Logística</div>
           </div>
         </div>
@@ -271,6 +269,12 @@
         </button>
         <button data-page="sinistros" onclick="Router.go('sinistros')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="shield-alert" class="w-4 h-4 shrink-0"></i><span>Gestão de Sinistros</span>
+        </button>
+
+        <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Custos &amp; Pagamentos</div>
+        <button data-page="financeiro" onclick="Router.go('financeiro')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="wallet" class="w-4 h-4 shrink-0"></i><span>Financeiro &amp; Custos</span></span>
+          <span id="sidebarFinBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">0</span>
         </button>
 
         <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Governança & Sistema</div>
@@ -411,8 +415,8 @@
     /* =========================================================================
      * 0. CONFIGURAÇÃO SUPABASE (COLE SUAS CHAVES AQUI OU CONFIGURE NA TELA)
      * ========================================================================= */
-    const DEFAULT_SUPABASE_URL = '';      // Ex: 'https://xyzcompany.supabase.co'
-    const DEFAULT_SUPABASE_ANON_KEY = ''; // Ex: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
+    const DEFAULT_SUPABASE_URL = 'https://ipzbqzxffzjydmlyhipo.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable__8zn1piAGjJ275Lx4nUPIg_qekBH86l';
 
     const SUPABASE_SCHEMA_SQL = `-- SCRIPT SQL PARA CRIAR AS TABELAS NO SUPABASE (SQL Editor -> New Query)
 CREATE TABLE IF NOT EXISTS vehicles (
@@ -477,6 +481,22 @@ CREATE TABLE IF NOT EXISTS imports (
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   payload JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS financial_payments (
+  id TEXT PRIMARY KEY,
+  data TEXT,
+  mes TEXT,
+  fornecedor TEXT,
+  nf TEXT,
+  placa TEXT,
+  cc TEXT,
+  tipo TEXT,
+  descricao TEXT,
+  valor NUMERIC DEFAULT 0,
+  vencimento TEXT,
+  origem_arquivo TEXT,
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );`;
 
@@ -612,6 +632,31 @@ CREATE TABLE IF NOT EXISTS app_settings (
         if (/(carroceria|bau|porta|vidro|parabrisa|retrovisor|lataria|pintura|fechadura|assoalho)/.test(p)) return 'Carroceria / Baú';
         if (/(preventiva|revisao|troca de oleo|filtro)/.test(p)) return 'Revisão Preventiva';
         return 'Outros';
+      },
+      computeBufferSignature(buf, label = '') {
+        if (!buf) return '';
+        const u8 = new Uint8Array(buf);
+        let hash = 2166136261;
+        const step = Math.max(1, Math.floor(u8.length / 4096));
+        for (let i = 0; i < u8.length; i += step) {
+          hash ^= u8[i];
+          hash = Math.imul(hash, 16777619);
+        }
+        return `${label}:${u8.length}:${(hash >>> 0).toString(16)}`;
+      },
+      isEncryptedOfficeBuffer(buf) {
+        if (!buf || buf.byteLength < 512) return false;
+        const u8 = new Uint8Array(buf, 0, Math.min(buf.byteLength, 32768));
+        // Verifica assinatura OLE2 (D0 CF 11 E0) + string UTF-16LE "EncryptedPackage"
+        if (u8[0] !== 0xD0 || u8[1] !== 0xCF || u8[2] !== 0x11 || u8[3] !== 0xE0) return false;
+        const needle = [0x45,0x00,0x6e,0x00,0x63,0x00,0x72,0x00,0x79,0x00,0x70,0x00,0x74,0x00,0x65,0x00,0x64,0x00,0x50,0x00,0x61,0x00,0x63,0x00,0x6b,0x00,0x61,0x00,0x67,0x00,0x65,0x00];
+        outer: for (let i = 0; i <= u8.length - needle.length; i++) {
+          for (let j = 0; j < needle.length; j++) {
+            if (u8[i + j] !== needle[j]) continue outer;
+          }
+          return true;
+        }
+        return false;
       }
     };
 
@@ -621,7 +666,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     class HistRepository {
       constructor() {
         this.dbName = 'FleetBI_HistDB';
-        this.dbVersion = 1;
+        this.dbVersion = 2;
         this.db = null;
       }
 
@@ -637,6 +682,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
             if (!db.objectStoreNames.contains('auditLogs')) db.createObjectStore('auditLogs', { keyPath: 'id', autoIncrement: true });
             if (!db.objectStoreNames.contains('imports')) db.createObjectStore('imports', { keyPath: 'id', autoIncrement: true });
             if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+            if (!db.objectStoreNames.contains('financialPayments')) db.createObjectStore('financialPayments', { keyPath: 'id' });
           };
           req.onsuccess = (e) => { this.db = e.target.result; resolve(this.db); };
           req.onerror = (e) => reject(e.target.error);
@@ -683,21 +729,25 @@ CREATE TABLE IF NOT EXISTS app_settings (
         });
       }
 
+      async clearStore(storeName) {
+        return new Promise((resolve, reject) => {
+          const tx = this.db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
       async clearAll() {
-        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings'];
+        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments'];
         for (const s of stores) {
-          await new Promise((resolve, reject) => {
-            const tx = this.db.transaction(s, 'readwrite');
-            tx.objectStore(s).clear();
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => reject(tx.error);
-          });
+          await this.clearStore(s);
         }
       }
 
       async exportFullBackup() {
-        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings'];
-        const data = { exportedAt: new Date().toISOString(), app: 'FleetBI_HistDB', version: 1, stores: {} };
+        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments'];
+        const data = { exportedAt: new Date().toISOString(), app: 'FleetBI_HistDB', version: 2, stores: {} };
         for (const s of stores) data.stores[s] = await this.getAll(s);
         return data;
       }
@@ -746,6 +796,21 @@ CREATE TABLE IF NOT EXISTS app_settings (
       dailyAvailability: [],
       auditLogs: [],
       imports: [],
+      financialPayments: [],
+      financeState: {
+        subTab: 'graficos',
+        selectedBaseTop: '',
+        search: '',
+        filterTipo: '',
+        filterCC: '',
+        activeChartFilter: { type: null, value: null },
+        sortCol: null,
+        sortAsc: true,
+        currentPage: 1,
+        rowsPerPage: 50,
+        liveStatus: 'Aguardando Planilha',
+        lastSyncText: ''
+      },
       settings: { ...DEFAULT_SETTINGS },
       filters: {
         refDate: '',
@@ -775,7 +840,8 @@ CREATE TABLE IF NOT EXISTS app_settings (
       isConnected: false,
 
       getCredentials() {
-        const url = (localStorage.getItem('deluna_sb_url') || DEFAULT_SUPABASE_URL || '').trim();
+        let url = (localStorage.getItem('deluna_sb_url') || DEFAULT_SUPABASE_URL || '').trim();
+        url = url.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
         const key = (localStorage.getItem('deluna_sb_key') || DEFAULT_SUPABASE_ANON_KEY || '').trim();
         return { url, key };
       },
@@ -1035,9 +1101,60 @@ CREATE TABLE IF NOT EXISTS app_settings (
             await repo.put('settings', { key: 'main', ...setRes.data[0].payload });
           }
 
+          try {
+            const fRes = await this.client.from('financial_payments').select('*');
+            if (!fRes.error && fRes.data && fRes.data.length > 0) {
+              await repo.clearStore('financialPayments');
+              const mappedF = fRes.data.map(r => ({
+                id: r.id,
+                data: r.data || '-',
+                mes: r.mes || 'N/A',
+                fornecedor: r.fornecedor || '-',
+                nf: r.nf || '-',
+                placa: r.placa || '-',
+                cc: r.cc || 'GERAL',
+                tipo: r.tipo || 'OUTROS',
+                desc: r.descricao || '-',
+                valor: Number(r.valor) || 0,
+                venc: r.vencimento || '-',
+                origemArquivo: r.origem_arquivo || 'Supabase'
+              }));
+              await repo.bulkPut('financialPayments', mappedF);
+            }
+          } catch (_) {}
+
           return true;
         } catch (err) {
           console.warn('Aviso ao buscar dados do Supabase:', err.message);
+          return false;
+        }
+      },
+
+      async pushFinanceToCloud(records) {
+        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        try {
+          if (!records || records.length === 0) return true;
+          // Limpa registros anteriores e insere a base financeira atualizada
+          await this.client.from('financial_payments').delete().neq('id', '__none__');
+          const rows = records.map(r => ({
+            id: r.id,
+            data: r.data,
+            mes: r.mes,
+            fornecedor: r.fornecedor,
+            nf: r.nf,
+            placa: r.placa,
+            cc: r.cc,
+            tipo: r.tipo,
+            descricao: r.desc,
+            valor: r.valor,
+            vencimento: r.venc,
+            origem_arquivo: r.origemArquivo || '',
+            updated_at: new Date().toISOString()
+          }));
+          await this.upsertChunks('financial_payments', rows, 'id');
+          return true;
+        } catch (err) {
+          console.warn('Aviso ao sincronizar financial_payments no Supabase:', err.message);
           return false;
         }
       },
@@ -1056,13 +1173,14 @@ CREATE TABLE IF NOT EXISTS app_settings (
       },
 
       async manualSync() {
-        if (!this.isConnected || AppState.isOfflineMode) {
-          return UI.toast('Configure o Supabase para sincronizar na nuvem.', 'info');
+        UI.toast('Sincronizando repositório e banco online...', 'info');
+        if (this.isConnected && !AppState.isOfflineMode) {
+          await this.pullAllFromCloud();
         }
-        UI.toast('Sincronizando banco online...', 'info');
-        const ok = await this.pullAllFromCloud();
+        await Importer.autoLoadFromRepository('', { checkUpdates: true });
+        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
         await App.reloadFromDB();
-        if (ok) UI.toast('Painel atualizado com os dados mais recentes da nuvem!', 'success');
+        UI.toast('Painel sincronizado com os dados mais recentes!', 'success');
       }
     };
 
@@ -1163,9 +1281,17 @@ CREATE TABLE IF NOT EXISTS app_settings (
         document.getElementById('topbarUserEmail').textContent = user?.email || 'Usuário Online';
         CloudSync.updateStatusBadges(true, 'Nuvem Supabase Online');
 
-        UI.toast('Carregando dados da nuvem Supabase...', 'info');
+        Pages.renderLoadingState('Sincronizando banco online (Supabase) e planilhas do repositório...');
+        await App.reloadFromDB({ skipRender: true });
         await CloudSync.pullAllFromCloud();
-        await App.reloadFromDB();
+        await App.reloadFromDB({ skipRender: true });
+
+        await Importer.autoLoadFromRepository('', { checkUpdates: true });
+        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
+        await App.reloadFromDB({ skipRender: true });
+
+        App.updateShell();
+        App.renderCurrentPage();
       },
 
       async enterOfflineMode() {
@@ -1175,7 +1301,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('topbarUserEmail').textContent = 'Modo Local (Offline)';
         CloudSync.updateStatusBadges(false, 'IndexedDB Local');
-        await App.reloadFromDB();
+
+        Pages.renderLoadingState('Carregando dados locais e verificando planilhas do repositório...');
+        await App.reloadFromDB({ skipRender: true });
+
+        await Importer.autoLoadFromRepository('', { checkUpdates: true });
+        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
+        await App.reloadFromDB({ skipRender: true });
+
+        App.updateShell();
+        App.renderCurrentPage();
         UI.toast('Conectado em Modo Local (IndexedDB).', 'info');
       },
 
@@ -1188,6 +1323,66 @@ CREATE TABLE IF NOT EXISTS app_settings (
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('loginScreen').classList.remove('hidden');
         lucide.createIcons();
+      }
+    };
+
+    /* =========================================================================
+     * 4. GERENCIADOR DE GRÁFICOS (CHART.JS - IDENTIDADE VISUAL DELUNA)
+     * ========================================================================= */
+    const ChartManager = {
+      instances: {},
+
+      render(canvasId, config) {
+        const el = document.getElementById(canvasId);
+        if (!el) return null;
+        if (this.instances[canvasId]) {
+          this.instances[canvasId].destroy();
+        }
+        const defaults = {
+          plugins: {
+            legend: {
+              labels: { color: '#1E293B', font: { family: 'Inter', size: 11, weight: '500' } }
+            }
+          }
+        };
+        if (config.type !== 'doughnut' && config.type !== 'pie') {
+          defaults.scales = {
+            x: {
+              ticks: { color: '#4A635B', font: { family: 'Inter', size: 11 } },
+              grid: { display: false }
+            },
+            y: {
+              ticks: { color: '#4A635B', font: { family: 'Inter', size: 11 } },
+              grid: { color: '#E5EBE8' }
+            }
+          };
+        }
+        const mergedOptions = {
+          ...defaults,
+          ...(config.options || {}),
+          plugins: {
+            ...defaults.plugins,
+            ...(config.options?.plugins || {})
+          }
+        };
+        if (defaults.scales && config.options?.scales) {
+          mergedOptions.scales = {
+            x: { ...defaults.scales.x, ...(config.options.scales.x || {}) },
+            y: { ...defaults.scales.y, ...(config.options.scales.y || {}) }
+          };
+        }
+        this.instances[canvasId] = new Chart(el.getContext('2d'), {
+          ...config,
+          options: mergedOptions
+        });
+        return this.instances[canvasId];
+      },
+
+      destroyAll() {
+        Object.values(this.instances).forEach(ch => {
+          try { ch.destroy(); } catch (_) {}
+        });
+        this.instances = {};
       }
     };
 
@@ -1446,16 +1641,86 @@ CREATE TABLE IF NOT EXISTS app_settings (
         return null;
       },
 
+      getRepoCandidateFiles() {
+        const custom = (localStorage.getItem('deluna_repo_xlsx_path') || '').trim();
+        const defaults = [
+          'base atualizada + manut betafleet.xlsx',
+          'veiculos_2026-11-30.xlsx',
+          'base_atualizada_manut_betafleet.xlsx',
+          'base atualizada + manut betafleet_2.xlsx',
+          'base_frota.xlsx',
+          'dados.xlsx',
+          'planilha.xlsx'
+        ];
+        return [...new Set([custom, ...defaults].filter(Boolean))];
+      },
+
+      isValidExcelBuffer(buf) {
+        if (!buf || buf.byteLength < 64) return false;
+        const u8 = new Uint8Array(buf, 0, 4);
+        // XLSX (ZIP PK) ou XLS antigo (OLE2 ÐÏà)
+        const isZip = (u8[0] === 0x50 && u8[1] === 0x4B);
+        const isOle = (u8[0] === 0xD0 && u8[1] === 0xCF && u8[2] === 0x11 && u8[3] === 0xE0);
+        return isZip || isOle;
+      },
+
+      async autoLoadFromRepository(customFileName = '', { checkUpdates = false } = {}) {
+        if (customFileName) {
+          localStorage.setItem('deluna_repo_xlsx_path', customFileName.trim());
+        }
+        const candidates = customFileName ? [customFileName.trim(), ...this.getRepoCandidateFiles()] : this.getRepoCandidateFiles();
+
+        for (const fname of [...new Set(candidates)]) {
+          const urlsToTry = fname.startsWith('http') || fname.startsWith('/')
+            ? [fname]
+            : [`./${encodeURIComponent(fname)}`, `./${fname}`];
+
+          for (const url of [...new Set(urlsToTry)]) {
+            try {
+              const resp = await fetch(url, { cache: 'no-store' });
+              if (!resp.ok) continue;
+              const buf = await resp.arrayBuffer();
+              if (!this.isValidExcelBuffer(buf)) continue;
+
+              const sig = Utils.computeBufferSignature(buf, fname);
+              const prevSig = localStorage.getItem('deluna_fleet_repo_sig') || '';
+              if (checkUpdates && AppState.vehicles.length > 0 && sig === prevSig) {
+                return true;
+              }
+
+              Pages.renderLoadingState(`Sincronizando planilha "${fname}" do repositório...`);
+              const ok = await this.processWorkbookArrayBuffer(buf, fname, { silent: true });
+              if (ok) {
+                localStorage.setItem('deluna_fleet_repo_sig', sig);
+                UI.toast(`Base de frota "${fname}" sincronizada do repositório!`, 'success');
+                return true;
+              }
+            } catch (err) {
+              // Ignora falha de fetch (ex: protocolo file:// ou arquivo inexistente) e tenta próximo
+            }
+          }
+        }
+        return false;
+      },
+
       async handleFile(file) {
         if (!file) return;
         const ext = file.name.split('.').pop().toLowerCase();
         if (!['xlsx', 'xls'].includes(ext)) {
           return UI.toast('Formato inválido. Selecione um arquivo .xlsx ou .xls.', 'error');
         }
-
         try {
           UI.toast('Validando planilha Excel...', 'info');
           const buf = await file.arrayBuffer();
+          await this.processWorkbookArrayBuffer(buf, file.name, { silent: false });
+        } catch (err) {
+          console.error(err);
+          UI.showErrorModal('Erro ao Processar Planilha', err.message);
+        }
+      },
+
+      async processWorkbookArrayBuffer(buf, fileName, { silent = false } = {}) {
+        try {
           const wb = XLSX.read(buf, { type: 'array' });
 
           const baseSheet = this.findSheet(wb, 'base atualizada');
@@ -1547,14 +1812,14 @@ CREATE TABLE IF NOT EXISTS app_settings (
           const overlappingDates = sortedDates.filter(d => existingDates.has(d));
 
           AppState.pendingImportPayload = {
-            fileName: file.name,
+            fileName,
             baseRows,
             parsedMaintRows,
             sortedDates,
             atypicalWarnings: [...atypicalWarnings]
           };
 
-          if (overlappingDates.length > 0) {
+          if (overlappingDates.length > 0 && !silent) {
             const body = `
               <div class="space-y-3">
                 <div class="p-4 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm">
@@ -1573,17 +1838,19 @@ CREATE TABLE IF NOT EXISTS app_settings (
               <button onclick="AppState.pendingImportPayload=null; UI.closeModal();" class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300">Cancelar</button>
               <button onclick="UI.closeModal(); Importer.commitImport();" class="px-4 py-2 text-xs font-semibold rounded-lg bg-[#043927] text-white hover:bg-[#065F46]">Confirmar Atualização</button>
             `;
-            UI.openModal('Confirmar Atualização de Datas Existentes', `Arquivo: ${file.name}`, body, footer);
+            UI.openModal('Confirmar Atualização de Datas Existentes', `Arquivo: ${fileName}`, body, footer);
           } else {
-            await this.commitImport();
+            await this.commitImport({ silent });
           }
+          return true;
         } catch (err) {
           console.error(err);
-          UI.showErrorModal('Erro ao Processar Planilha', err.message);
+          if (!silent) UI.showErrorModal('Erro ao Processar Planilha', err.message);
+          return false;
         }
       },
 
-      async commitImport() {
+      async commitImport({ silent = false } = {}) {
         const payload = AppState.pendingImportPayload;
         if (!payload) return;
         AppState.pendingImportPayload = null;
@@ -1828,7 +2095,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
         });
 
         await App.reloadFromDB();
-        this.showSummaryModal(fileName, summary);
+        if (!silent) this.showSummaryModal(fileName, summary);
       },
 
       showSummaryModal(fileName, summary) {
@@ -1854,6 +2121,267 @@ CREATE TABLE IF NOT EXISTS app_settings (
           </div>
         `;
         UI.openModal('Resumo da Atualização da Base de Frota', 'Dados persistidos em FleetBI_HistDB', html);
+      }
+    };
+
+    
+
+    /* =========================================================================
+     * 6.5 MOTOR FINANCEIRO — CONTROLE DE PAGAMENTO (PLANILHA & REPOSITÓRIO)
+     * ========================================================================= */
+    const FinanceImporter = {
+      fileHandle: null,
+      lastModifiedTime: 0,
+      monitorTimer: null,
+
+      getRepoCandidateFiles() {
+        const custom = (localStorage.getItem('deluna_fin_repo_xlsx_path') || '').trim();
+        const defaults = [
+          'CONTROLE PAGAMENTO ATUAL.xlsx',
+          'CONTROLE_PAGAMENTO_ATUAL.xlsx',
+          'controle_pagamento_atual.xlsx',
+          'controle pagamento atual.xlsx',
+          'CONTROLE PAGAMENTO.xlsx',
+          'financeiro_frota.xlsx'
+        ];
+        return [...new Set([custom, ...defaults].filter(Boolean))];
+      },
+
+      async autoLoadFromRepository(customFileName = '', { checkUpdates = false } = {}) {
+        if (customFileName) {
+          localStorage.setItem('deluna_fin_repo_xlsx_path', customFileName.trim());
+        }
+        const candidates = customFileName
+          ? [customFileName.trim(), ...this.getRepoCandidateFiles()]
+          : this.getRepoCandidateFiles();
+
+        for (const fname of [...new Set(candidates)]) {
+          const urlsToTry = fname.startsWith('http') || fname.startsWith('/')
+            ? [fname]
+            : [`./${encodeURIComponent(fname)}`, `./${fname}`];
+
+          for (const url of [...new Set(urlsToTry)]) {
+            try {
+              const resp = await fetch(url, { cache: 'no-store' });
+              if (!resp.ok) continue;
+              const buf = await resp.arrayBuffer();
+              if (!Importer.isValidExcelBuffer(buf)) continue;
+
+              if (Utils.isEncryptedOfficeBuffer(buf)) {
+                AppState.financeState.liveStatus = 'Planilha Protegida (Senha/Rótulo)';
+                console.warn(`A planilha "${fname}" está protegida por criptografia/rótulo de confidencialidade do Office.`);
+                continue;
+              }
+
+              const sig = Utils.computeBufferSignature(buf, fname);
+              const prevSig = localStorage.getItem('deluna_fin_repo_sig') || '';
+              if (checkUpdates && AppState.financialPayments.length > 0 && sig === prevSig) {
+                AppState.financeState.liveStatus = 'Repositório Sincronizado';
+                return true;
+              }
+
+              const count = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
+              if (count > 0) {
+                localStorage.setItem('deluna_fin_repo_sig', sig);
+                UI.toast(`Controle Financeiro "${fname}" atualizado automaticamente (${count} lançamentos)!`, 'success');
+                return true;
+              }
+            } catch (err) {
+              // Tenta próximo nome candidato
+            }
+          }
+        }
+        return false;
+      },
+
+      triggerUpload() {
+        const inp = document.getElementById('financeFileInput');
+        if (!inp) return;
+        inp.value = '';
+        inp.click();
+      },
+
+      async handleManualFile(file) {
+        if (!file) return;
+        try {
+          UI.toast('Lendo planilha de Controle de Pagamento...', 'info');
+          const buf = await file.arrayBuffer();
+          const count = await this.processBuffer(buf, file.name, { silent: false, sourceLabel: 'Upload Manual' });
+          if (count > 0) {
+            UI.toast(`Planilha "${file.name}" importada (${count} lançamentos)!`, 'success');
+          }
+        } catch (err) {
+          UI.showErrorModal('Erro na Planilha Financeira', err.message);
+        }
+      },
+
+      async connectLiveFile() {
+        try {
+          if ('showOpenFilePicker' in window) {
+            const [handle] = await window.showOpenFilePicker({
+              types: [{
+                description: 'Planilha Excel Controle de Pagamento',
+                accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xls'] }
+              }],
+              multiple: false
+            });
+            this.fileHandle = handle;
+            this.lastModifiedTime = 0;
+            await this.checkLiveDiskUpdate();
+
+            if (this.monitorTimer) clearInterval(this.monitorTimer);
+            this.monitorTimer = setInterval(() => this.checkLiveDiskUpdate(), 2500);
+
+            AppState.financeState.liveStatus = 'Monitorando ao Vivo (Ctrl+S)';
+            UI.toast('Planilha conectada ao vivo! Qualquer Ctrl+S no Excel atualizará o módulo financeiro automaticamente.', 'success');
+            if (AppState.currentPage === 'financeiro') App.renderCurrentPage();
+          } else {
+            this.triggerUpload();
+          }
+        } catch (err) {
+          if (err.name !== 'AbortError') {
+            this.triggerUpload();
+          }
+        }
+      },
+
+      async checkLiveDiskUpdate() {
+        if (!this.fileHandle) return;
+        try {
+          const file = await this.fileHandle.getFile();
+          if (file.lastModified !== this.lastModifiedTime) {
+            this.lastModifiedTime = file.lastModified;
+            const buf = await file.arrayBuffer();
+            const count = await this.processBuffer(buf, file.name, { silent: true, sourceLabel: 'Monitoramento ao Vivo' });
+            if (count > 0 && AppState.currentPage === 'financeiro') {
+              App.renderCurrentPage();
+            }
+          }
+        } catch (_) {}
+      },
+
+      async processBuffer(arrayBuffer, fileName = 'CONTROLE PAGAMENTO ATUAL.xlsx', { silent = false, sourceLabel = 'Importação' } = {}) {
+        if (Utils.isEncryptedOfficeBuffer(arrayBuffer)) {
+          const msg = `O arquivo "${fileName}" possui proteção/criptografia de confidencialidade do Microsoft Office (EncryptedPackage). Abra no Excel, remova a senha/proteção (Arquivo → Informações → Proteger Pasta de Trabalho) e salve novamente para permitir a leitura automática.`;
+          if (!silent) UI.showErrorModal('Planilha Protegida por Criptografia', msg);
+          else console.warn(msg);
+          return 0;
+        }
+
+        const data = new Uint8Array(arrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+
+        const targetSheetName =
+          workbook.SheetNames.find(s => s.toUpperCase().includes('CONTROLE PAGAMENTO')) ||
+          workbook.SheetNames.find(s => s.match(/\d{8}/)) ||
+          workbook.SheetNames[0];
+
+        const worksheet = workbook.Sheets[targetSheetName];
+        const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+
+        if (!jsonData || jsonData.length < 2) {
+          if (!silent) UI.showErrorModal('Planilha Vazia', 'Nenhum dado encontrado na aba "' + targetSheetName + '".');
+          return 0;
+        }
+
+        let headerRowIndex = 0;
+        for (let i = 0; i < Math.min(15, jsonData.length); i++) {
+          const rowStr = (jsonData[i] || []).join(' ').toUpperCase();
+          if (rowStr.includes('FORNECEDOR') && (rowStr.includes('VALOR') || rowStr.includes('NF'))) {
+            headerRowIndex = i;
+            break;
+          }
+        }
+
+        const rawHeaders = (jsonData[headerRowIndex] || []).map(h =>
+          (h || '').toString().trim().toUpperCase().replace(/\s+/g, ' ')
+        );
+
+        const colIndex = {
+          fornecedor: rawHeaders.findIndex(h => h.includes('FORNECEDOR')),
+          nf: rawHeaders.findIndex(h => h.includes('NF') || h.includes('FATURA')),
+          data: rawHeaders.findIndex(h => h.includes('DATA')),
+          placa: rawHeaders.findIndex(h => h.includes('PLACA')),
+          cc: rawHeaders.findIndex(h => h.includes('CENTRO CUSTO') || h.includes('CENTRO DE CUSTO') || h === 'CC' || h.includes('BASE')),
+          tipo: rawHeaders.findIndex(h => h.includes('TIPO DE SERVI') || h.includes('TIPO')),
+          desc: rawHeaders.findIndex(h => h.includes('DESCRI') || h.includes('RESUMO') || h.includes('HISTORICO') || h.includes('HISTÓRICO')),
+          valor: rawHeaders.findIndex(h => h.includes('VALOR')),
+          venc: rawHeaders.findIndex(h => h.includes('VENCIMENTO'))
+        };
+
+        if (colIndex.valor === -1) {
+          if (!silent) UI.showErrorModal('Coluna VALOR Ausente', 'Não foi possível localizar a coluna VALOR na planilha "' + fileName + '".');
+          return 0;
+        }
+
+        const newRecords = [];
+        for (let r = headerRowIndex + 1; r < jsonData.length; r++) {
+          const row = jsonData[r];
+          if (!row || row.length === 0) continue;
+
+          const valorRaw = row[colIndex.valor];
+          const valor = Utils.parseCurrencyBR(valorRaw);
+          if (valor === null || isNaN(valor) || valor <= 0) continue;
+
+          const fornecedor = (colIndex.fornecedor !== -1 && row[colIndex.fornecedor]) ? String(row[colIndex.fornecedor]).trim() : '-';
+          const nf = (colIndex.nf !== -1 && row[colIndex.nf]) ? String(row[colIndex.nf]).trim() : '-';
+          const placa = (colIndex.placa !== -1 && row[colIndex.placa]) ? Utils.normalizePlate(row[colIndex.placa]) || '-' : '-';
+          const cc = (colIndex.cc !== -1 && row[colIndex.cc]) ? String(row[colIndex.cc]).trim().toUpperCase() : 'GERAL';
+          const tipo = (colIndex.tipo !== -1 && row[colIndex.tipo]) ? String(row[colIndex.tipo]).trim().toUpperCase() : 'OUTROS';
+          const desc = (colIndex.desc !== -1 && row[colIndex.desc]) ? String(row[colIndex.desc]).trim() : '-';
+
+          let dataStr = '-';
+          let mesStr = 'N/A';
+          const rawDataCell = colIndex.data !== -1 ? row[colIndex.data] : null;
+          const parsedData = Utils.parseDateSafe(rawDataCell);
+          if (parsedData) {
+            dataStr = Utils.formatDateBR(parsedData.iso);
+            mesStr = parsedData.iso.slice(0, 7);
+          } else if (typeof rawDataCell === 'string' && rawDataCell.trim()) {
+            dataStr = rawDataCell.trim().split(' ')[0];
+          }
+
+          let vencStr = '-';
+          const rawVencCell = colIndex.venc !== -1 ? row[colIndex.venc] : null;
+          const parsedVenc = Utils.parseDateSafe(rawVencCell);
+          if (parsedVenc) {
+            vencStr = Utils.formatDateBR(parsedVenc.iso);
+          } else if (typeof rawVencCell === 'string' && rawVencCell.trim()) {
+            vencStr = rawVencCell.trim().split(' ')[0];
+          }
+
+          newRecords.push({
+            id: `FIN_${r}_${placa}_${nf}_${valor.toFixed(2)}`,
+            data: dataStr,
+            mes: mesStr,
+            fornecedor,
+            nf,
+            placa,
+            cc,
+            tipo,
+            desc,
+            valor,
+            venc: vencStr,
+            origemArquivo: fileName
+          });
+        }
+
+        if (newRecords.length > 0) {
+          await repo.clearStore('financialPayments');
+          await repo.bulkPut('financialPayments', newRecords);
+          AppState.financialPayments = newRecords;
+
+          const hora = new Date().toLocaleTimeString('pt-BR');
+          AppState.financeState.liveStatus = sourceLabel;
+          AppState.financeState.lastSyncText = `${sourceLabel} (${fileName}) às ${hora}`;
+          AppState.financeState.currentPage = 1;
+
+          await CloudSync.pushFinanceToCloud(newRecords);
+          if (AppState.currentPage === 'financeiro') {
+            App.renderCurrentPage();
+          }
+        }
+        return newRecords.length;
       }
     };
 
@@ -1981,17 +2509,30 @@ CREATE TABLE IF NOT EXISTS app_settings (
      * 9. RENDERIZADORES DAS PÁGINAS DO SISTEMA (TEMA CLARO DELUNA)
      * ========================================================================= */
     const Pages = {
+      renderLoadingState(msg = 'Carregando dados da frota...') {
+        const mc = document.getElementById('mainContent');
+        if (!mc) return;
+        mc.innerHTML = `
+          <div class="max-w-xl mx-auto mt-14 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
+            <div class="w-12 h-12 mx-auto rounded-full border-4 border-[#DCE5E2] border-t-[#043927] animate-spin mb-4"></div>
+            <h2 class="text-lg font-bold text-[#043927] notranslate" translate="no">DeLUNA FleetBI</h2>
+            <p class="text-xs sm:text-sm text-[#4A635B] mt-2">${Utils.escapeHTML(msg)}</p>
+          </div>
+        `;
+      },
+
       renderWelcomeEmpty() {
+        const savedRepoPath = localStorage.getItem('deluna_repo_xlsx_path') || 'base atualizada + manut betafleet.xlsx';
         return `
-          <div class="max-w-2xl mx-auto mt-10 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
+          <div class="max-w-2xl mx-auto mt-8 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-[#043927]/10 text-[#043927] border border-[#043927]/20 flex items-center justify-center mb-4">
               <i data-lucide="database-zap" class="w-8 h-8"></i>
             </div>
-            <h1 class="text-2xl font-bold text-[#043927]">Bem-vindo ao DeLUNA FleetBI</h1>
+            <h1 class="text-2xl font-bold text-[#043927] notranslate" translate="no">Bem-vindo ao DeLUNA FleetBI</h1>
             <p class="text-sm text-[#6B7280] mt-2 max-w-lg mx-auto">
-              O banco histórico local (<strong class="text-[#043927]">FleetBI_HistDB</strong>) está vazio. Importe a planilha <strong class="text-[#065F46]">base atualizada + manut betafleet.xlsx</strong> para iniciar o acompanhamento diário da frota.
+              Importe a planilha Excel da frota abaixo ou informe o nome exato do arquivo <strong class="text-[#065F46]">.xlsx</strong> presente no repositório para carregamento automático.
             </p>
-            <div id="dropZone" onclick="Importer.triggerFileSelect()" class="mt-6 border-2 border-dashed border-[#DCE5E2] hover:border-[#043927] rounded-xl p-8 bg-[#F4F7F6] transition cursor-pointer">
+            <div id="dropZone" onclick="Importer.triggerFileSelect()" class="mt-6 border-2 border-dashed border-[#DCE5E2] hover:border-[#043927] rounded-xl p-7 bg-[#F4F7F6] transition cursor-pointer">
               <i data-lucide="upload-cloud" class="w-8 h-8 text-[#043927] mx-auto mb-2"></i>
               <p class="text-sm font-semibold text-slate-800">Arraste e solte a planilha .xlsx / .xls aqui</p>
               <p class="text-xs text-[#6B7280] mt-1">ou clique para selecionar no computador</p>
@@ -1999,9 +2540,22 @@ CREATE TABLE IF NOT EXISTS app_settings (
                 Atualizar Base de Frota
               </button>
             </div>
-            <div class="mt-6 text-xs text-[#6B7280] flex flex-wrap justify-center gap-4">
+
+            <!-- Carregar diretamente do Repositório GitHub/Vercel -->
+            <div class="mt-5 p-4 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2] text-left">
+              <label class="block text-xs font-bold text-[#043927] mb-1.5">Arquivo Excel no Repositório (Carregamento Automático):</label>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input id="repoFileNameInput" type="text" value="${Utils.escapeHTML(savedRepoPath)}" placeholder="base atualizada + manut betafleet.xlsx" class="flex-1 px-3 py-2 text-xs rounded-lg bg-white border border-[#DCE5E2] text-slate-800" />
+                <button type="button" onclick="App.triggerRepoAutoLoad()" class="px-4 py-2 bg-[#065F46] hover:bg-[#043927] text-white text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer">
+                  Carregar do Repositório
+                </button>
+              </div>
+              <p class="text-[11px] text-[#6B7280] mt-1.5">Nota: O arquivo .xlsx deve estar na mesma pasta raiz do <code>index.html</code> no repositório online (HTTPS).</p>
+            </div>
+
+            <div class="mt-5 text-xs text-[#6B7280] flex flex-wrap justify-center gap-4">
               <span>✓ Leitura automática da Coluna A (Data)</span>
-              <span>✓ Histórico preservado em IndexedDB</span>
+              <span>✓ Sincronização Supabase &amp; IndexedDB</span>
               <span>✓ Controle de duplicidade</span>
             </div>
           </div>
@@ -2979,6 +3533,670 @@ CREATE TABLE IF NOT EXISTS app_settings (
         `;
       },
 
+      // 11. MÓDULO FINANCEIRO & CUSTOS DE FROTA (CONTROLE DE PAGAMENTO)
+      renderFinanceiro(state) {
+        const records = AppState.financialPayments || [];
+        const fs = AppState.financeState;
+        const savedRepoFile = localStorage.getItem('deluna_fin_repo_xlsx_path') || 'CONTROLE PAGAMENTO ATUAL.xlsx';
+
+        const basesSet = new Set();
+        const tiposSet = new Set();
+        records.forEach(r => {
+          if (r.cc) basesSet.add(r.cc);
+          if (r.tipo) tiposSet.add(r.tipo);
+        });
+        const sortedBases = [...basesSet].sort();
+        const sortedTipos = [...tiposSet].sort();
+
+        if (fs.selectedBaseTop && !basesSet.has(fs.selectedBaseTop)) {
+          fs.selectedBaseTop = '';
+        }
+
+        const baseFiltrada = fs.selectedBaseTop
+          ? records.filter(r => r.cc === fs.selectedBaseTop)
+          : records;
+
+        let totalGasto = 0;
+        const placasSet = new Set();
+        const fornecedoresSet = new Set();
+        const servicoMap = {};
+        const fornecedorMap = {};
+        const ccMap = {};
+        const mesMap = {};
+
+        baseFiltrada.forEach(r => {
+          const val = Number(r.valor) || 0;
+          totalGasto += val;
+          if (r.placa && r.placa !== '-' && r.placa !== 'VÁRIAS' && r.placa !== 'VARIAS') placasSet.add(r.placa);
+          if (r.fornecedor && r.fornecedor !== '-') fornecedoresSet.add(r.fornecedor);
+
+          const serv = r.tipo || 'OUTROS';
+          servicoMap[serv] = (servicoMap[serv] || 0) + val;
+
+          const forn = r.fornecedor || 'NÃO INFORMADO';
+          fornecedorMap[forn] = (fornecedorMap[forn] || 0) + val;
+
+          const cc = r.cc || 'GERAL';
+          ccMap[cc] = (ccMap[cc] || 0) + val;
+
+          const m = r.mes || 'N/A';
+          mesMap[m] = (mesMap[m] || 0) + val;
+        });
+
+        const mediaPlaca = placasSet.size > 0 ? totalGasto / placasSet.size : 0;
+        const locCombVal = Object.entries(servicoMap).reduce((acc, [k, v]) => {
+          const nk = Utils.normalizeStr(k);
+          return (nk.includes('locac') || nk.includes('combust')) ? acc + v : acc;
+        }, 0);
+        const percTop = totalGasto > 0 ? ((locCombVal / totalGasto) * 100).toFixed(1) : '0.0';
+
+        // Filtragem da tabela de lançamentos
+        const q = Utils.normalizeStr(fs.search);
+        let filteredRows = records.filter(row => {
+          const matchBaseTop = !fs.selectedBaseTop || row.cc === fs.selectedBaseTop;
+          const matchSearch = !q ||
+            Utils.normalizeStr(row.fornecedor).includes(q) ||
+            Utils.normalizeStr(row.placa).includes(q) ||
+            Utils.normalizeStr(row.nf).includes(q) ||
+            Utils.normalizeStr(row.desc).includes(q) ||
+            Utils.normalizeStr(row.tipo).includes(q) ||
+            Utils.normalizeStr(row.cc).includes(q);
+          const matchTipo = !fs.filterTipo || row.tipo === fs.filterTipo;
+          const matchCC = !fs.filterCC || row.cc === fs.filterCC;
+
+          let matchChart = true;
+          if (fs.activeChartFilter.type && fs.activeChartFilter.value) {
+            if (fs.activeChartFilter.type === 'servico') matchChart = row.tipo === fs.activeChartFilter.value;
+            else if (fs.activeChartFilter.type === 'fornecedor') matchChart = row.fornecedor === fs.activeChartFilter.value;
+            else if (fs.activeChartFilter.type === 'cc') matchChart = row.cc === fs.activeChartFilter.value;
+            else if (fs.activeChartFilter.type === 'mes') matchChart = row.mes === fs.activeChartFilter.value;
+          }
+          return matchBaseTop && matchSearch && matchTipo && matchCC && matchChart;
+        });
+
+        if (fs.sortCol) {
+          const col = fs.sortCol;
+          const asc = fs.sortAsc;
+          filteredRows.sort((a, b) => {
+            if (col === 'valor') return asc ? a.valor - b.valor : b.valor - a.valor;
+            const va = String(a[col] || '').toLowerCase();
+            const vb = String(b[col] || '').toLowerCase();
+            return va < vb ? (asc ? -1 : 1) : va > vb ? (asc ? 1 : -1) : 0;
+          });
+        }
+
+        const somaFiltrada = filteredRows.reduce((acc, r) => acc + (Number(r.valor) || 0), 0);
+        const totalItems = filteredRows.length;
+        const perPage = fs.rowsPerPage === 'all' ? (totalItems || 1) : Number(fs.rowsPerPage || 50);
+        const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
+        if (fs.currentPage > totalPages) fs.currentPage = totalPages;
+        const startIdx = (fs.currentPage - 1) * perPage;
+        const endIdx = fs.rowsPerPage === 'all' ? totalItems : Math.min(startIdx + perPage, totalItems);
+        const pagedItems = filteredRows.slice(startIdx, endIdx);
+
+        const chartFilterLabels = {
+          servico: 'Tipo de Serviço',
+          fornecedor: 'Fornecedor',
+          cc: 'Base / Centro de Custo',
+          mes: 'Mês de Competência'
+        };
+
+        document.getElementById('mainContent').innerHTML = `
+          <!-- Cabeçalho do Módulo Financeiro -->
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <h1 class="text-xl font-bold text-[#043927]">Gestão Financeira &amp; Custos de Frota</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
+                  ${Utils.escapeHTML(fs.liveStatus || 'Pronto')}
+                </span>
+              </div>
+              <p class="text-xs text-[#6B7280] mt-0.5">
+                ${fs.lastSyncText ? Utils.escapeHTML(fs.lastSyncText) : 'Integração automática com CONTROLE PAGAMENTO ATUAL.xlsx no repositório'}
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="FinanceImporter.connectLiveFile()" class="px-3 py-2 rounded-lg text-xs font-semibold bg-white border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] transition flex items-center gap-1.5 cursor-pointer shadow-xs">
+                <i data-lucide="radio" class="w-3.5 h-3.5 text-[#059669]"></i>
+                <span>Monitorar ao Vivo (Ctrl+S)</span>
+              </button>
+              <button onclick="Pages.syncFinanceRepoNow()" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#065F46] hover:bg-[#043927] text-white transition flex items-center gap-1.5 cursor-pointer shadow-xs">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Sincronizar Repositório</span>
+              </button>
+              <button onclick="FinanceImporter.triggerUpload()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#043927] hover:bg-[#065F46] text-white transition flex items-center gap-1.5 cursor-pointer shadow-xs">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                <span>Importar Planilha Pagamentos</span>
+              </button>
+            </div>
+          </div>
+
+          ${records.length === 0 ? `
+            <div class="max-w-2xl mx-auto mt-6 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
+              <div class="w-14 h-14 mx-auto rounded-2xl bg-[#043927]/10 text-[#043927] flex items-center justify-center mb-4">
+                <i data-lucide="wallet" class="w-7 h-7"></i>
+              </div>
+              <h2 class="text-lg font-bold text-[#043927]">Nenhuma Planilha de Controle de Pagamento Carregada</h2>
+              <p class="text-xs sm:text-sm text-[#6B7280] mt-2">
+                Importe o arquivo <strong class="text-[#065F46]">CONTROLE PAGAMENTO ATUAL.xlsx</strong> ou configure o nome exato do arquivo no repositório para sincronização automática.
+              </p>
+              <div class="mt-5 flex flex-wrap justify-center gap-2.5">
+                <button onclick="FinanceImporter.triggerUpload()" class="px-4 py-2.5 bg-[#043927] hover:bg-[#065F46] text-white text-xs font-semibold rounded-lg transition cursor-pointer">
+                  Selecionar Planilha (.xlsx)
+                </button>
+                <button onclick="FinanceImporter.connectLiveFile()" class="px-4 py-2.5 bg-white border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold rounded-lg transition cursor-pointer">
+                  Vincular Arquivo Local ao Vivo
+                </button>
+              </div>
+              <div class="mt-5 p-4 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2] text-left">
+                <label class="block text-xs font-bold text-[#043927] mb-1.5">Arquivo Financeiro no Repositório (GitHub / Vercel):</label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input id="finRepoFileInput" type="text" value="${Utils.escapeHTML(savedRepoFile)}" class="flex-1 px-3 py-2 text-xs rounded-lg bg-white border border-[#DCE5E2] text-slate-800" />
+                  <button onclick="Pages.syncFinanceRepoNow()" class="px-4 py-2 bg-[#065F46] hover:bg-[#043927] text-white text-xs font-semibold rounded-lg transition cursor-pointer">
+                    Carregar do Repositório
+                  </button>
+                </div>
+                <p class="text-[11px] text-[#6B7280] mt-1.5">Importante: Salve a planilha sem senha ou proteção de confidencialidade do Office para leitura automática via navegador.</p>
+              </div>
+            </div>
+          ` : `
+            <!-- Filtro Superior por Base / Centro de Custo + Abas do Módulo Financeiro -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+              <div class="flex flex-wrap items-center gap-2">
+                <button onclick="Pages.setFinanceSubTab('graficos')" class="px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${fs.subTab === 'graficos' ? 'bg-[#043927] text-white shadow-xs' : 'bg-[#F4F7F6] text-slate-700 hover:bg-emerald-50'}">
+                  <i data-lucide="pie-chart" class="w-3.5 h-3.5"></i>
+                  <span>Gráficos &amp; Indicadores</span>
+                </button>
+                <button onclick="Pages.setFinanceSubTab('dados')" class="px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${fs.subTab === 'dados' ? 'bg-[#043927] text-white shadow-xs' : 'bg-[#F4F7F6] text-slate-700 hover:bg-emerald-50'}">
+                  <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
+                  <span>Base de Lançamentos (${filteredRows.length})</span>
+                </button>
+                <button onclick="Pages.setFinanceSubTab('cruzamento')" class="px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${fs.subTab === 'cruzamento' ? 'bg-[#043927] text-white shadow-xs' : 'bg-[#F4F7F6] text-slate-700 hover:bg-emerald-50'}">
+                  <i data-lucide="git-merge" class="w-3.5 h-3.5"></i>
+                  <span>Cruzamento Frota × Custos</span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2.5">
+                <span class="text-xs font-semibold text-[#6B7280] whitespace-nowrap">Base / Centro de Custo:</span>
+                <select onchange="Pages.setFinanceBaseTop(this.value)" class="w-full sm:w-64 px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-xs font-bold text-[#043927]">
+                  <option value="">Todas as Bases / Centros de Custo</option>
+                  ${sortedBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${fs.selectedBaseTop === b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            ${fs.activeChartFilter.type ? `
+              <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#043927]">
+                  <strong>Filtro selecionado no gráfico:</strong> ${chartFilterLabels[fs.activeChartFilter.type] || fs.activeChartFilter.type}: <strong>"${Utils.escapeHTML(fs.activeChartFilter.value)}"</strong>
+                </span>
+                <div class="flex items-center gap-2">
+                  <button onclick="Pages.setFinanceSubTab('dados')" class="px-2.5 py-1 rounded bg-[#043927] text-white font-semibold">Ver na Tabela</button>
+                  <button onclick="Pages.clearFinanceChartFilter()" class="px-2.5 py-1 rounded bg-white border border-[#DCE5E2] text-slate-700 font-semibold hover:bg-slate-100">Limpar Filtro</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- 4 KPIs Financeiros -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+              <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] p-4 shadow-xs">
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Total de Gastos</div>
+                <div class="text-2xl font-extrabold text-[#043927] mt-1">${Utils.formatCurrency(totalGasto)}</div>
+                <div class="text-[11px] text-[#059669] font-semibold mt-1">${baseFiltrada.length.toLocaleString('pt-BR')} lançamentos auditados</div>
+              </div>
+              <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] p-4 shadow-xs">
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Placas Atendidas</div>
+                <div class="text-2xl font-extrabold text-[#059669] mt-1">${placasSet.size} Placas</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">Média: ${Utils.formatCurrency(mediaPlaca)} / placa</div>
+              </div>
+              <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] p-4 shadow-xs">
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Fornecedores Ativos</div>
+                <div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${fornecedoresSet.size} Fornecedores</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">Rede credenciada</div>
+              </div>
+              <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] p-4 shadow-xs">
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Locação &amp; Combustível</div>
+                <div class="text-2xl font-extrabold text-[#D97706] mt-1">${percTop}%</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">${Utils.formatCurrency(locCombVal)} concentrados</div>
+              </div>
+            </div>
+
+            ${fs.subTab === 'graficos' ? `
+              <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-white border border-[#DCE5E2] text-xs text-[#4A635B] flex items-center gap-2">
+                <i data-lucide="mouse-pointer-click" class="w-4 h-4 text-[#043927]"></i>
+                <span><strong>Cross-Filtering Interativo:</strong> Clique em qualquer ponto, fatia ou barra dos gráficos abaixo para isolar os lançamentos correspondentes na tabela.</span>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-5">
+                <div class="lg:col-span-2 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="flex items-center justify-between mb-3">
+                    <div>
+                      <h3 class="text-sm font-bold text-[#043927]">Evolução Mensal — Total de Gastos</h3>
+                      <p class="text-[11px] text-[#6B7280]">Clique em um mês para auditar os lançamentos</p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded bg-[#F4F7F6] border border-[#DCE5E2] text-[11px] font-semibold text-[#043927]">Competência</span>
+                  </div>
+                  <div class="chart-box"><canvas id="finChartMensal"></canvas></div>
+                </div>
+
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="mb-3">
+                    <h3 class="text-sm font-bold text-[#043927]">Total de Gastos por Serviço</h3>
+                    <p class="text-[11px] text-[#6B7280]">Clique na fatia para filtrar</p>
+                  </div>
+                  <div class="chart-box"><canvas id="finChartTipo"></canvas></div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="mb-3">
+                    <h3 class="text-sm font-bold text-[#043927]">Top 8 Fornecedores — Total de Gastos</h3>
+                    <p class="text-[11px] text-[#6B7280]">Clique no fornecedor para ver as faturas</p>
+                  </div>
+                  <div class="chart-box"><canvas id="finChartForn"></canvas></div>
+                </div>
+
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="mb-3">
+                    <h3 class="text-sm font-bold text-[#043927]">Total de Gastos por Base / Centro de Custo</h3>
+                    <p class="text-[11px] text-[#6B7280]">Clique na base para filtrar os lançamentos</p>
+                  </div>
+                  <div class="chart-box"><canvas id="finChartCC"></canvas></div>
+                </div>
+              </div>
+            ` : fs.subTab === 'dados' ? `
+              <!-- Barra de Filtros da Tabela Financeira -->
+              <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-4 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+                <div class="flex-1 w-full relative">
+                  <i data-lucide="search" class="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input type="text" value="${Utils.escapeHTML(fs.search)}" oninput="Pages.setFinanceSearch(this.value)" placeholder="Pesquisar por placa, fornecedor, NF, serviço ou descrição..." class="w-full pl-9 pr-3 py-2 text-xs bg-[#F4F7F6] border border-[#DCE5E2] rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#043927] focus:bg-white" />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 w-full md:w-auto text-xs">
+                  <select onchange="Pages.setFinanceFilter('filterTipo', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800 font-semibold">
+                    <option value="">Todos os Serviços</option>
+                    ${sortedTipos.map(t => `<option value="${Utils.escapeHTML(t)}" ${fs.filterTipo === t ? 'selected' : ''}>${Utils.escapeHTML(t)}</option>`).join('')}
+                  </select>
+
+                  <select onchange="Pages.setFinanceFilter('filterCC', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800 font-semibold">
+                    <option value="">Todos os Centros de Custo</option>
+                    ${sortedBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${fs.filterCC === b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                  </select>
+
+                  <select onchange="Pages.setFinanceRowsPerPage(this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800 font-semibold">
+                    <option value="25" ${fs.rowsPerPage == 25 ? 'selected' : ''}>25 linhas</option>
+                    <option value="50" ${fs.rowsPerPage == 50 ? 'selected' : ''}>50 linhas</option>
+                    <option value="100" ${fs.rowsPerPage == 100 ? 'selected' : ''}>100 linhas</option>
+                    <option value="250" ${fs.rowsPerPage == 250 ? 'selected' : ''}>250 linhas</option>
+                    <option value="all" ${fs.rowsPerPage === 'all' ? 'selected' : ''}>Todas as linhas</option>
+                  </select>
+
+                  <button onclick="Pages.exportFinanceCSV()" class="px-3.5 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white font-semibold flex items-center gap-1.5 transition cursor-pointer">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    <span>Exportar CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs px-1 mb-3 text-[#6B7280]">
+                <div>
+                  Total filtrado: <strong class="text-[#043927]">${totalItems.toLocaleString('pt-BR')}</strong> lançamentos
+                  (<strong class="text-[#059669]">${Utils.formatCurrency(somaFiltrada)}</strong>)
+                </div>
+                <div class="flex items-center gap-3">
+                  ${(fs.search || fs.filterTipo || fs.filterCC || fs.selectedBaseTop || fs.activeChartFilter.type) ? `
+                    <button onclick="Pages.clearAllFinanceFilters()" class="text-[#DC2626] font-semibold hover:underline">Limpar todos os filtros</button>
+                  ` : ''}
+                  <span>* Clique no cabeçalho para ordenar ou na placa para abrir a ficha</span>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+                <div class="overflow-x-auto max-h-[560px]">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                      <tr>
+                        <th onclick="Pages.sortFinanceTable('data')" class="px-3 py-3 cursor-pointer hover:bg-emerald-50">Data</th>
+                        <th onclick="Pages.sortFinanceTable('fornecedor')" class="px-3 py-3 cursor-pointer hover:bg-emerald-50">Fornecedor</th>
+                        <th class="px-3 py-3">NF / Fatura</th>
+                        <th onclick="Pages.sortFinanceTable('placa')" class="px-3 py-3 cursor-pointer hover:bg-emerald-50">Placa</th>
+                        <th onclick="Pages.sortFinanceTable('cc')" class="px-3 py-3 cursor-pointer hover:bg-emerald-50">Centro Custo</th>
+                        <th onclick="Pages.sortFinanceTable('tipo')" class="px-3 py-3 cursor-pointer hover:bg-emerald-50">Tipo Serviço</th>
+                        <th class="px-3 py-3">Descrição Detalhada</th>
+                        <th onclick="Pages.sortFinanceTable('valor')" class="px-3 py-3 text-right cursor-pointer hover:bg-emerald-50">Valor (R$)</th>
+                        <th onclick="Pages.sortFinanceTable('venc')" class="px-3 py-3 text-center cursor-pointer hover:bg-emerald-50">Vencimento</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#DCE5E2]">
+                      ${pagedItems.map(item => {
+                        const badgeCls = item.tipo.includes('LOCA') ? 'bg-emerald-50 text-[#043927] border-emerald-200' :
+                                         item.tipo.includes('COMB') ? 'bg-amber-50 text-[#D97706] border-amber-200' :
+                                         item.tipo.includes('CORR') ? 'bg-red-50 text-[#DC2626] border-red-200' :
+                                         item.tipo.includes('PREV') ? 'bg-teal-50 text-teal-700 border-teal-200' :
+                                         'bg-slate-100 text-slate-700 border-slate-300';
+                        const hasVeh = AppState.vehicles.some(v => v.placa === item.placa);
+                        return `
+                          <tr class="hover:bg-[#F4F7F6]">
+                            <td class="px-3 py-2.5 whitespace-nowrap text-[#6B7280]">${Utils.escapeHTML(item.data)}</td>
+                            <td class="px-3 py-2.5 font-semibold text-slate-800 max-w-[200px] truncate" title="${Utils.escapeHTML(item.fornecedor)}">${Utils.escapeHTML(item.fornecedor)}</td>
+                            <td class="px-3 py-2.5 whitespace-nowrap text-[#6B7280]">${Utils.escapeHTML(item.nf)}</td>
+                            <td class="px-3 py-2.5 whitespace-nowrap font-bold ${hasVeh ? 'text-[#043927] cursor-pointer hover:underline' : 'text-slate-700'}" ${hasVeh ? `onclick="UI.openVehiclePage('${item.placa}')"` : ''}>${Utils.escapeHTML(item.placa)}</td>
+                            <td class="px-3 py-2.5 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[11px]">${Utils.escapeHTML(item.cc)}</span></td>
+                            <td class="px-3 py-2.5 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${badgeCls}">${Utils.escapeHTML(item.tipo)}</span></td>
+                            <td class="px-3 py-2.5 text-slate-600 max-w-[260px] truncate" title="${Utils.escapeHTML(item.desc)}">${Utils.escapeHTML(item.desc)}</td>
+                            <td class="px-3 py-2.5 text-right font-bold text-[#043927] whitespace-nowrap">${Utils.formatCurrency(item.valor)}</td>
+                            <td class="px-3 py-2.5 text-center whitespace-nowrap text-[#6B7280]">${Utils.escapeHTML(item.venc)}</td>
+                          </tr>
+                        `;
+                      }).join('') || `<tr><td colspan="9" class="p-6 text-center text-[#6B7280]">Nenhum lançamento localizado com os filtros atuais.</td></tr>`}
+                    </tbody>
+                  </table>
+                </div>
+
+                <!-- Paginação -->
+                <div class="px-4 py-3 border-t border-[#DCE5E2] bg-[#F4F7F6] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B7280]">
+                  <div>Exibindo ${totalItems > 0 ? startIdx + 1 : 0} a ${endIdx} de ${totalItems.toLocaleString('pt-BR')} registros</div>
+                  <div class="flex items-center gap-1.5">
+                    <button onclick="Pages.goFinancePage(1)" ${fs.currentPage === 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded bg-white border border-[#DCE5E2] disabled:opacity-40">«</button>
+                    <button onclick="Pages.goFinancePage(${fs.currentPage - 1})" ${fs.currentPage === 1 ? 'disabled' : ''} class="px-3 py-1 rounded bg-white border border-[#DCE5E2] disabled:opacity-40">Anterior</button>
+                    <span class="px-2 font-bold text-[#043927]">Página ${fs.currentPage} de ${totalPages}</span>
+                    <button onclick="Pages.goFinancePage(${fs.currentPage + 1})" ${fs.currentPage >= totalPages ? 'disabled' : ''} class="px-3 py-1 rounded bg-white border border-[#DCE5E2] disabled:opacity-40">Próxima</button>
+                    <button onclick="Pages.goFinancePage(${totalPages})" ${fs.currentPage >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded bg-white border border-[#DCE5E2] disabled:opacity-40">»</button>
+                  </div>
+                </div>
+              </div>
+            ` : `
+              <!-- Sub-aba 3: Cruzamento Frota × Custos -->
+              ${this.renderFinanceCrossTable(baseFiltrada)}
+            `}
+          `}
+        `;
+
+        if (records.length > 0 && fs.subTab === 'graficos') {
+          const sortedMeses = Object.keys(mesMap).filter(k => k !== 'N/A' && k !== 'NaT').sort();
+          ChartManager.render('finChartMensal', {
+            type: 'line',
+            data: {
+              labels: sortedMeses,
+              datasets: [{
+                label: 'Total de Gastos',
+                data: sortedMeses.map(m => mesMap[m]),
+                borderColor: '#043927',
+                backgroundColor: 'rgba(4, 57, 39, 0.10)',
+                fill: true,
+                tension: 0.3,
+                pointRadius: 5,
+                pointHoverRadius: 7,
+                pointBackgroundColor: '#043927'
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ctx => ' Total: ' + Utils.formatCurrency(ctx.raw) } }
+              },
+              scales: {
+                y: { ticks: { callback: val => 'R$ ' + (val >= 1e6 ? (val / 1e6).toFixed(1) + 'M' : (val / 1e3).toFixed(0) + 'k') } }
+              },
+              onClick: (_, elements) => {
+                if (elements.length > 0) {
+                  Pages.onFinanceChartClick('mes', sortedMeses[elements[0].index]);
+                }
+              }
+            }
+          });
+
+          const sortedServicos = Object.entries(servicoMap).sort((a, b) => b[1] - a[1]);
+          ChartManager.render('finChartTipo', {
+            type: 'doughnut',
+            data: {
+              labels: sortedServicos.map(s => s[0]),
+              datasets: [{
+                data: sortedServicos.map(s => s[1]),
+                backgroundColor: ['#043927', '#10B981', '#D97706', '#DC2626', '#0F4C5C', '#64748B', '#059669', '#7A8282'],
+                borderColor: '#FFFFFF',
+                borderWidth: 2
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              cutout: '64%',
+              plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 11, font: { size: 10 } } },
+                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+              },
+              onClick: (_, elements) => {
+                if (elements.length > 0) {
+                  Pages.onFinanceChartClick('servico', sortedServicos[elements[0].index][0]);
+                }
+              }
+            }
+          });
+
+          const sortedForn = Object.entries(fornecedorMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
+          ChartManager.render('finChartForn', {
+            type: 'bar',
+            data: {
+              labels: sortedForn.map(f => f[0]),
+              datasets: [{
+                label: 'Total de Gastos',
+                data: sortedForn.map(f => f[1]),
+                backgroundColor: '#043927',
+                hoverBackgroundColor: '#065F46',
+                borderRadius: 5
+              }]
+            },
+            options: {
+              indexAxis: 'y',
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+              },
+              scales: {
+                x: { ticks: { callback: val => 'R$ ' + (val >= 1e6 ? (val / 1e6).toFixed(1) + 'M' : (val / 1e3).toFixed(0) + 'k') } }
+              },
+              onClick: (_, elements) => {
+                if (elements.length > 0) {
+                  Pages.onFinanceChartClick('fornecedor', sortedForn[elements[0].index][0]);
+                }
+              }
+            }
+          });
+
+          const sortedCC = Object.entries(ccMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
+          ChartManager.render('finChartCC', {
+            type: 'bar',
+            data: {
+              labels: sortedCC.map(c => c[0]),
+              datasets: [{
+                label: 'Total de Gastos',
+                data: sortedCC.map(c => c[1]),
+                backgroundColor: '#10B981',
+                hoverBackgroundColor: '#059669',
+                borderRadius: 5
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+              },
+              scales: {
+                y: { ticks: { callback: val => 'R$ ' + (val >= 1e6 ? (val / 1e6).toFixed(1) + 'M' : (val / 1e3).toFixed(0) + 'k') } }
+              },
+              onClick: (_, elements) => {
+                if (elements.length > 0) {
+                  Pages.onFinanceChartClick('cc', sortedCC[elements[0].index][0]);
+                }
+              }
+            }
+          });
+        }
+      },
+
+      renderFinanceCrossTable(baseFiltrada) {
+        const vehMap = {};
+        AppState.vehicles.forEach(v => { vehMap[v.placa] = v; });
+
+        const byPlate = {};
+        baseFiltrada.forEach(r => {
+          if (!r.placa || r.placa === '-' || r.placa === 'VÁRIAS' || r.placa === 'VARIAS') return;
+          if (!byPlate[r.placa]) {
+            const v = vehMap[r.placa];
+            byPlate[r.placa] = {
+              placa: r.placa,
+              modelo: v?.modelo || 'Não Cadastrado na Base',
+              base: v?.unidadeOperacional || r.cc || '—',
+              embarcador: v?.embarcador || '—',
+              qtdLanc: 0,
+              valorTotal: 0,
+              osAprovado: AppState.maintenance.filter(o => o.placa === r.placa).reduce((a, o) => a + (o.custoAprovado || 0), 0)
+            };
+          }
+          byPlate[r.placa].qtdLanc++;
+          byPlate[r.placa].valorTotal += (Number(r.valor) || 0);
+        });
+
+        const rows = Object.values(byPlate).sort((a, b) => b.valorTotal - a.valorTotal);
+
+        return `
+          <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+            <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex items-center justify-between">
+              <span class="text-xs font-bold text-[#043927]">Custo Consolidado por Placa — Cruzamento Cadastro Frota × Controle Pagamento (${rows.length} placas)</span>
+            </div>
+            <div class="overflow-x-auto max-h-[540px]">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                  <tr>
+                    <th class="px-3 py-2.5">Placa</th>
+                    <th class="px-3 py-2.5">Modelo (Cadastro)</th>
+                    <th class="px-3 py-2.5">Base Operacional</th>
+                    <th class="px-3 py-2.5">Embarcador</th>
+                    <th class="px-3 py-2.5 text-right">Lançamentos Fin.</th>
+                    <th class="px-3 py-2.5 text-right">Custo OS Aprovado</th>
+                    <th class="px-3 py-2.5 text-right">Total Pago (Financeiro)</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#DCE5E2]">
+                  ${rows.map(r => `
+                    <tr onclick="UI.openVehiclePage('${r.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                      <td class="px-3 py-2.5 font-bold text-[#043927]">${Utils.escapeHTML(r.placa)}</td>
+                      <td class="px-3 py-2.5">${Utils.escapeHTML(r.modelo)}</td>
+                      <td class="px-3 py-2.5">${Utils.escapeHTML(r.base)}</td>
+                      <td class="px-3 py-2.5">${Utils.escapeHTML(r.embarcador)}</td>
+                      <td class="px-3 py-2.5 text-right">${r.qtdLanc}</td>
+                      <td class="px-3 py-2.5 text-right text-[#6B7280]">${Utils.formatCurrency(r.osAprovado)}</td>
+                      <td class="px-3 py-2.5 text-right font-bold text-[#059669]">${Utils.formatCurrency(r.valorTotal)}</td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="7" class="p-6 text-center text-[#6B7280]">Nenhuma placa vinculada nos lançamentos financeiros.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      },
+
+      setFinanceSubTab(tab) {
+        AppState.financeState.subTab = tab;
+        App.renderCurrentPage();
+      },
+      setFinanceBaseTop(val) {
+        AppState.financeState.selectedBaseTop = val;
+        AppState.financeState.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      setFinanceSearch(val) {
+        AppState.financeState.search = val;
+        AppState.financeState.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      setFinanceFilter(key, val) {
+        AppState.financeState[key] = val;
+        AppState.financeState.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      setFinanceRowsPerPage(val) {
+        AppState.financeState.rowsPerPage = val === 'all' ? 'all' : parseInt(val, 10);
+        AppState.financeState.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      goFinancePage(p) {
+        AppState.financeState.currentPage = Math.max(1, p);
+        App.renderCurrentPage();
+      },
+      sortFinanceTable(col) {
+        const fs = AppState.financeState;
+        if (fs.sortCol === col) fs.sortAsc = !fs.sortAsc;
+        else { fs.sortCol = col; fs.sortAsc = true; }
+        App.renderCurrentPage();
+      },
+      onFinanceChartClick(type, value) {
+        if (!value) return;
+        const fs = AppState.financeState;
+        fs.activeChartFilter = { type, value };
+        if (type === 'servico') fs.filterTipo = value;
+        if (type === 'cc') fs.filterCC = value;
+        fs.subTab = 'dados';
+        fs.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      clearFinanceChartFilter() {
+        const fs = AppState.financeState;
+        fs.activeChartFilter = { type: null, value: null };
+        fs.filterTipo = '';
+        fs.filterCC = '';
+        fs.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      clearAllFinanceFilters() {
+        const fs = AppState.financeState;
+        fs.search = '';
+        fs.filterTipo = '';
+        fs.filterCC = '';
+        fs.selectedBaseTop = '';
+        fs.activeChartFilter = { type: null, value: null };
+        fs.currentPage = 1;
+        App.renderCurrentPage();
+      },
+      async syncFinanceRepoNow() {
+        const inp = document.getElementById('finRepoFileInput');
+        const fname = inp ? inp.value.trim() : '';
+        UI.toast('Verificando atualizações de Controle de Pagamento no repositório...', 'info');
+        const ok = await FinanceImporter.autoLoadFromRepository(fname, { checkUpdates: false });
+        if (!ok) {
+          UI.toast('Não foi possível ler o arquivo no repositório (verifique o nome ou se está sem senha).', 'error');
+        }
+        App.updateShell();
+        App.renderCurrentPage();
+      },
+      exportFinanceCSV() {
+        const rows = AppState.financialPayments || [];
+        if (rows.length === 0) return UI.toast('Sem dados financeiros para exportar.', 'error');
+        let csv = 'Data;Fornecedor;NF;Placa;Centro_Custo;Tipo_Servico;Descricao;Valor;Vencimento
+';
+        rows.forEach(r => {
+          csv += `"${r.data}";"${r.fornecedor}";"${r.nf}";"${r.placa}";"${r.cc}";"${r.tipo}";"${r.desc}";"${r.valor}";"${r.venc}"
+`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `DeLUNA_Financeiro_Frota_${Utils.todayISO()}.csv`;
+        link.click();
+        UI.toast('CSV financeiro exportado!', 'success');
+      },
+
       // 10. CONFIGURAÇÕES & BACKUP
       renderConfiguracoes() {
         const s = AppState.settings;
@@ -3014,6 +4232,28 @@ CREATE TABLE IF NOT EXISTS app_settings (
               <div class="flex items-end gap-2">
                 <button type="button" onclick="CloudSync.saveCredentialsFromUI('settingsSbUrl', 'settingsSbKey')" class="flex-1 py-2 px-3 rounded-lg bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Salvar Conexão</button>
                 <button type="button" onclick="CloudSync.manualSync()" class="py-2 px-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold transition cursor-pointer">Sincronizar</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Configuração das Planilhas Automáticas do Repositório -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-6 shadow-xs">
+            <h3 class="text-sm font-bold text-[#043927] mb-1">Sincronização Automática de Planilhas no Repositório</h3>
+            <p class="text-xs text-[#4A635B] mb-3">Sempre que os arquivos forem atualizados no GitHub/Vercel, o sistema detecta a alteração e atualiza os indicadores automaticamente</p>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div class="p-3.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <label class="block font-bold text-[#043927] mb-1">Planilha de Frota &amp; Manutenção (.xlsx)</label>
+                <div class="flex gap-2">
+                  <input id="repoFileNameInput" type="text" value="${Utils.escapeHTML(localStorage.getItem('deluna_repo_xlsx_path') || 'base atualizada + manut betafleet.xlsx')}" class="flex-1 px-3 py-1.5 rounded bg-white border border-[#DCE5E2]" />
+                  <button type="button" onclick="App.triggerRepoAutoLoad()" class="px-3 py-1.5 rounded bg-[#043927] text-white font-semibold hover:bg-[#065F46]">Sincronizar</button>
+                </div>
+              </div>
+              <div class="p-3.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <label class="block font-bold text-[#043927] mb-1">Planilha Financeira / Controle de Pagamento (.xlsx)</label>
+                <div class="flex gap-2">
+                  <input id="finRepoFileInput" type="text" value="${Utils.escapeHTML(localStorage.getItem('deluna_fin_repo_xlsx_path') || 'CONTROLE PAGAMENTO ATUAL.xlsx')}" class="flex-1 px-3 py-1.5 rounded bg-white border border-[#DCE5E2]" />
+                  <button type="button" onclick="Pages.syncFinanceRepoNow()" class="px-3 py-1.5 rounded bg-[#043927] text-white font-semibold hover:bg-[#065F46]">Sincronizar</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3107,13 +4347,25 @@ CREATE TABLE IF NOT EXISTS app_settings (
         UI.toast('Script SQL do Supabase copiado! Cole no SQL Editor do seu projeto Supabase.', 'success');
       },
 
-      async reloadFromDB() {
+      async triggerRepoAutoLoad() {
+        const inp = document.getElementById('repoFileNameInput');
+        const fname = inp ? inp.value.trim() : '';
+        Pages.renderLoadingState(`Buscando "${fname || 'planilha base'}" no repositório...`);
+        const ok = await Importer.autoLoadFromRepository(fname);
+        if (!ok) {
+          UI.toast('Arquivo não encontrado via HTTP no repositório. Selecione a planilha manualmente.', 'error');
+          this.renderCurrentPage();
+        }
+      },
+
+      async reloadFromDB({ skipRender = false } = {}) {
         AppState.vehicles = await repo.getAll('vehicles');
         AppState.maintenance = await repo.getAll('maintenance');
         AppState.dailyMaintSnapshots = await repo.getAll('dailyMaintSnapshots');
         AppState.dailyAvailability = await repo.getAll('dailyAvailability');
         AppState.auditLogs = await repo.getAll('auditLogs');
         AppState.imports = await repo.getAll('imports');
+        AppState.financialPayments = await repo.getAll('financialPayments');
 
         const saved = await repo.getAll('settings');
         const mainSet = saved.find(s => s.key === 'main');
@@ -3124,14 +4376,23 @@ CREATE TABLE IF NOT EXISTS app_settings (
           AppState.filters.refDate = dates[dates.length - 1] || '';
         }
 
-        this.updateShell();
-        this.renderCurrentPage();
+        if (!skipRender) {
+          this.updateShell();
+          this.renderCurrentPage();
+        }
       },
 
       updateShell() {
         const activeV = AppState.vehicles.filter(v => v.ativoNaBase !== false).length;
         const datesCount = Analytics.getAvailableRefDates().length;
-        document.getElementById('sidebarDbStats').textContent = `${activeV} veículos • ${AppState.maintenance.length} OS • ${datesCount} datas`;
+        const finCount = AppState.financialPayments.length;
+        document.getElementById('sidebarDbStats').textContent = `${activeV} veículos • ${AppState.maintenance.length} OS • ${finCount} pag.`;
+
+        const finBadge = document.getElementById('sidebarFinBadge');
+        if (finBadge) {
+          finBadge.textContent = finCount;
+          finBadge.classList.toggle('hidden', finCount === 0);
+        }
 
         const lastImp = [...AppState.imports].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))[0];
         document.getElementById('lastImportText').textContent = lastImp ? `${Utils.formatDateTimeBR(lastImp.timestamp)}` : 'Nenhuma base importada';
@@ -3150,7 +4411,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
       renderCurrentPage() {
         ChartManager.destroyAll();
-        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes') {
+        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes' && AppState.currentPage !== 'financeiro') {
           document.getElementById('mainContent').innerHTML = Pages.renderWelcomeEmpty();
           this.bindDropZone();
           lucide.createIcons();
@@ -3165,6 +4426,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
           case 'manutencao': Pages.renderManutencao(st); break;
           case 'modelos': Pages.renderModelos(st); break;
           case 'sinistros': Pages.renderSinistros(st); break;
+          case 'financeiro': Pages.renderFinanceiro(st); break;
           case 'alertas': Pages.renderAlertas(st); break;
           case 'auditoria': Pages.renderAuditoria(); break;
           case 'veiculo': Pages.renderVeiculo(st); break;
@@ -3233,6 +4495,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
       bindGlobalEvents() {
         document.getElementById('excelFileInput').addEventListener('change', e => { if (e.target.files[0]) Importer.handleFile(e.target.files[0]); });
+        document.getElementById('financeFileInput').addEventListener('change', e => { if (e.target.files[0]) FinanceImporter.handleManualFile(e.target.files[0]); });
         document.getElementById('backupFileInput').addEventListener('change', async e => {
           const file = e.target.files[0];
           if (!file) return;
