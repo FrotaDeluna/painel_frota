@@ -633,6 +633,25 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         if (/(preventiva|revisao|troca de oleo|filtro)/.test(p)) return 'Revisão Preventiva';
         return 'Outros';
       },
+      withTimeout(promise, ms = 8000, fallbackValue = null) {
+        let timer;
+        const timeoutPromise = new Promise(resolve => {
+          timer = setTimeout(() => resolve(fallbackValue), ms);
+        });
+        return Promise.race([
+          Promise.resolve(promise).finally(() => clearTimeout(timer)),
+          timeoutPromise
+        ]);
+      },
+      async fetchWithTimeout(url, ms = 5000) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), ms);
+        try {
+          return await fetch(url, { cache: 'no-store', signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      },
       computeBufferSignature(buf, label = '') {
         if (!buf) return '';
         const u8 = new Uint8Array(buf);
@@ -683,6 +702,9 @@ CREATE TABLE IF NOT EXISTS financial_payments (
             if (!db.objectStoreNames.contains('imports')) db.createObjectStore('imports', { keyPath: 'id', autoIncrement: true });
             if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
             if (!db.objectStoreNames.contains('financialPayments')) db.createObjectStore('financialPayments', { keyPath: 'id' });
+          };
+          req.onblocked = () => {
+            console.warn('IndexedDB upgrade bloqueado por outra aba aberta.');
           };
           req.onsuccess = (e) => { this.db = e.target.result; resolve(this.db); };
           req.onerror = (e) => reject(e.target.error);
@@ -1011,7 +1033,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       async pullAllFromCloud() {
         if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
         try {
-          const [vRes, mRes, sRes, aRes, logRes, impRes, setRes] = await Promise.all([
+          const queryAll = Promise.all([
             this.client.from('vehicles').select('*'),
             this.client.from('maintenance').select('*'),
             this.client.from('daily_maint_snapshots').select('*'),
@@ -1020,6 +1042,12 @@ CREATE TABLE IF NOT EXISTS financial_payments (
             this.client.from('imports').select('*').order('timestamp', { ascending: false }).limit(200),
             this.client.from('app_settings').select('*').eq('key', 'main')
           ]);
+          const results = await Utils.withTimeout(queryAll, 8000, null);
+          if (!results) {
+            console.warn('Tempo limite atingido ao consultar Supabase (usando cache/repositório local).');
+            return false;
+          }
+          const [vRes, mRes, sRes, aRes, logRes, impRes, setRes] = results;
 
           if (vRes.error) throw vRes.error;
 
@@ -1103,7 +1131,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           }
 
           try {
-            const fRes = await this.client.from('financial_payments').select('*');
+            const fRes = await Utils.withTimeout(this.client.from('financial_payments').select('*'), 6000, { error: true });
             if (!fRes.error && fRes.data && fRes.data.length > 0) {
               await repo.clearStore('financialPayments');
               const mappedF = fRes.data.map(r => ({
@@ -1281,18 +1309,32 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('topbarUserEmail').textContent = user?.email || 'Usuário Online';
         CloudSync.updateStatusBadges(true, 'Nuvem Supabase Online');
+        lucide.createIcons();
 
-        Pages.renderLoadingState('Sincronizando banco online (Supabase) e planilhas do repositório...');
-        await App.reloadFromDB({ skipRender: true });
-        await CloudSync.pullAllFromCloud();
-        await App.reloadFromDB({ skipRender: true });
+        try {
+          await App.reloadFromDB({ skipRender: true });
+          if (AppState.vehicles.length > 0) {
+            App.updateShell();
+            App.renderCurrentPage();
+          } else {
+            Pages.renderLoadingState('Sincronizando banco online (Supabase) e planilhas do repositório...');
+          }
 
-        await Importer.autoLoadFromRepository('', { checkUpdates: true });
-        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
-        await App.reloadFromDB({ skipRender: true });
+          await CloudSync.pullAllFromCloud();
+          await App.reloadFromDB({ skipRender: true });
 
-        App.updateShell();
-        App.renderCurrentPage();
+          await Promise.all([
+            Importer.autoLoadFromRepository('', { checkUpdates: true }),
+            FinanceImporter.autoLoadFromRepository('', { checkUpdates: true })
+          ]);
+          await App.reloadFromDB({ skipRender: true });
+        } catch (err) {
+          console.error('Erro na sincronização inicial:', err);
+          UI.toast('Aviso na sincronização: ' + (err.message || 'verifique sua conexão.'), 'error');
+        } finally {
+          App.updateShell();
+          App.renderCurrentPage();
+        }
       },
 
       async enterOfflineMode() {
@@ -1302,17 +1344,29 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('topbarUserEmail').textContent = 'Modo Local (Offline)';
         CloudSync.updateStatusBadges(false, 'IndexedDB Local');
+        lucide.createIcons();
 
-        Pages.renderLoadingState('Carregando dados locais e verificando planilhas do repositório...');
-        await App.reloadFromDB({ skipRender: true });
+        try {
+          await App.reloadFromDB({ skipRender: true });
+          if (AppState.vehicles.length > 0) {
+            App.updateShell();
+            App.renderCurrentPage();
+          } else {
+            Pages.renderLoadingState('Carregando dados locais e verificando planilhas do repositório...');
+          }
 
-        await Importer.autoLoadFromRepository('', { checkUpdates: true });
-        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
-        await App.reloadFromDB({ skipRender: true });
-
-        App.updateShell();
-        App.renderCurrentPage();
-        UI.toast('Conectado em Modo Local (IndexedDB).', 'info');
+          await Promise.all([
+            Importer.autoLoadFromRepository('', { checkUpdates: true }),
+            FinanceImporter.autoLoadFromRepository('', { checkUpdates: true })
+          ]);
+          await App.reloadFromDB({ skipRender: true });
+          UI.toast('Conectado em Modo Local (IndexedDB).', 'info');
+        } catch (err) {
+          console.error('Erro ao carregar modo local:', err);
+        } finally {
+          App.updateShell();
+          App.renderCurrentPage();
+        }
       },
 
       async logout() {
@@ -1667,48 +1721,49 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       },
 
       async fetchExcelFromCandidates(candidates, category = 'fleet') {
-        // 1. Tenta primeiro caminhos relativos no mesmo servidor (Vercel / GitHub Pages / HTTP)
+        const urls = [];
         for (const fname of [...new Set(candidates)]) {
-          const urlsToTry = fname.startsWith('http') || fname.startsWith('/')
-            ? [fname]
-            : [`./${encodeURIComponent(fname)}`, `./${fname}`, `/${encodeURIComponent(fname)}`];
-
-          for (const url of [...new Set(urlsToTry)]) {
-            try {
-              const resp = await fetch(url, { cache: 'no-store' });
-              if (!resp.ok) continue;
-              const buf = await resp.arrayBuffer();
-              if (!this.isValidExcelBuffer(buf)) continue;
-              return { buf, fname };
-            } catch (_) {}
+          if (fname.startsWith('http') || fname.startsWith('/')) {
+            urls.push({ url: fname, fname });
+          } else {
+            urls.push({ url: `./${encodeURIComponent(fname)}`, fname });
           }
         }
 
-        // 2. Fallback inteligente: descobre os arquivos .xlsx diretamente no repositório GitHub FrotaDeluna
-        try {
-          const repoFiles = await RepoAutoSync.discoverGitHubExcelFiles();
-          const matched = repoFiles.find(f => {
-            const n = Utils.normalizeStr(f.name);
-            if (category === 'finance') {
-              return /(pagamento|controle|financeiro|custo)/.test(n);
-            }
-            return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
-          });
+        // Busca paralela rápida (timeout 5s) para evitar atrasos sequenciais
+        const attempts = urls.map(async ({ url, fname }) => {
+          const resp = await Utils.fetchWithTimeout(url, 5000);
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const buf = await resp.arrayBuffer();
+          if (!this.isValidExcelBuffer(buf)) throw new Error('Not Excel');
+          return { buf, fname };
+        });
 
-          if (matched) {
-            const tryUrls = [`./${encodeURIComponent(matched.name)}`, matched.download_url].filter(Boolean);
-            for (const u of tryUrls) {
-              try {
-                const resp = await fetch(u, { cache: 'no-store' });
-                if (!resp.ok) continue;
+        try {
+          return await Promise.any(attempts);
+        } catch (_) {
+          // Fallback: consulta rápida ao repositório GitHub caso esteja rodando localmente via file://
+          try {
+            const repoFiles = await RepoAutoSync.discoverGitHubExcelFiles();
+            const matched = repoFiles.find(f => {
+              const n = Utils.normalizeStr(f.name);
+              if (category === 'finance') {
+                return /(pagamento|controle|financeiro|custo)/.test(n);
+              }
+              return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
+            });
+
+            if (matched && matched.download_url) {
+              const resp = await Utils.fetchWithTimeout(matched.download_url, 5000);
+              if (resp.ok) {
                 const buf = await resp.arrayBuffer();
                 if (this.isValidExcelBuffer(buf)) {
                   return { buf, fname: matched.name };
                 }
-              } catch (_) {}
+              }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
 
         return null;
       },
@@ -2123,18 +2178,18 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         };
         await repo.addMany('imports', [importRecord]);
 
-        // Sincronizar automaticamente com o banco online Supabase (se autenticado)
-        await CloudSync.pushImportToCloud({
+        await App.reloadFromDB();
+        if (!silent) this.showSummaryModal(fileName, summary);
+
+        // Sincroniza em segundo plano com o Supabase sem travar a tela do usuário
+        CloudSync.pushImportToCloud({
           vehicles: vehiclesToSave,
           maintenance: Object.values(maintConsolidadoMap),
           snapshots: snapshotsToSave,
           availability: availToSave,
           auditLogs,
           importRecord
-        });
-
-        await App.reloadFromDB();
-        if (!silent) this.showSummaryModal(fileName, summary);
+        }).catch(err => console.warn('Sync background Supabase:', err));
       },
 
       showSummaryModal(fileName, summary) {
@@ -2178,17 +2233,13 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           return this._cachedFiles;
         }
         try {
-          const searchResp = await fetch('https://api.github.com/search/repositories?q=FrotaDeluna+in:name', {
-            headers: { Accept: 'application/vnd.github.v3+json' }
-          });
+          const searchResp = await Utils.fetchWithTimeout('https://api.github.com/search/repositories?q=FrotaDeluna+in:name', 4000);
           if (!searchResp.ok) return [];
           const searchJson = await searchResp.json();
           const repoItem = (searchJson.items || []).find(r => (r.name || '').toLowerCase() === 'frotadeluna') || (searchJson.items || [])[0];
           if (!repoItem || !repoItem.full_name) return [];
 
-          const contentsResp = await fetch(`https://api.github.com/repos/${repoItem.full_name}/contents`, {
-            headers: { Accept: 'application/vnd.github.v3+json' }
-          });
+          const contentsResp = await Utils.fetchWithTimeout(`https://api.github.com/repos/${repoItem.full_name}/contents`, 4000);
           if (!contentsResp.ok) return [];
           const items = await contentsResp.json();
           if (!Array.isArray(items)) return [];
@@ -2444,10 +2495,10 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           AppState.financeState.lastSyncText = `${sourceLabel} (${fileName}) às ${hora}`;
           AppState.financeState.currentPage = 1;
 
-          await CloudSync.pushFinanceToCloud(newRecords);
           if (AppState.currentPage === 'financeiro') {
             App.renderCurrentPage();
           }
+          CloudSync.pushFinanceToCloud(newRecords).catch(err => console.warn('Sync financeiro background:', err));
         }
         return newRecords.length;
       }
