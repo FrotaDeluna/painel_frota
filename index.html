@@ -1721,40 +1721,83 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       },
 
       async fetchExcelFromCandidates(candidates, category = 'fleet') {
+        const isFileProtocol = (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:');
         const urls = [];
-        for (const fname of [...new Set(candidates)]) {
-          if (fname.startsWith('http') || fname.startsWith('/')) {
-            urls.push({ url: fname, fname });
-          } else {
-            urls.push({ url: `./${encodeURIComponent(fname)}`, fname });
+        const seenUrls = new Set();
+
+        const addCandidateUrl = (url, fname) => {
+          if (!url || seenUrls.has(url)) return;
+          seenUrls.add(url);
+          urls.push({ url, fname });
+        };
+
+        if (!isFileProtocol) {
+          for (const fname of [...new Set(candidates)]) {
+            if (fname.startsWith('http') || fname.startsWith('/')) {
+              addCandidateUrl(fname, fname);
+            } else {
+              // encodeURI mantém o sinal '+' intacto (crucial para 'base atualizada + manut betafleet.xlsx' na Vercel!)
+              addCandidateUrl(`./${encodeURI(fname)}`, fname);
+              addCandidateUrl(`./${encodeURIComponent(fname)}`, fname);
+              addCandidateUrl(`./${fname}`, fname);
+              addCandidateUrl(`/${encodeURI(fname)}`, fname);
+            }
           }
+
+          const attempts = urls.map(async ({ url, fname }) => {
+            const resp = await Utils.fetchWithTimeout(url, 6000);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const buf = await resp.arrayBuffer();
+            if (!this.isValidExcelBuffer(buf)) throw new Error('Not Excel');
+            return { buf, fname };
+          });
+
+          try {
+            return await Promise.any(attempts);
+          } catch (_) {}
         }
 
-        // Busca paralela rápida (timeout 5s) para evitar atrasos sequenciais
-        const attempts = urls.map(async ({ url, fname }) => {
-          const resp = await Utils.fetchWithTimeout(url, 5000);
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          const buf = await resp.arrayBuffer();
-          if (!this.isValidExcelBuffer(buf)) throw new Error('Not Excel');
-          return { buf, fname };
-        });
-
+        // Fallback via API do GitHub (suporta repositório público ou privado com Token configurado)
         try {
-          return await Promise.any(attempts);
-        } catch (_) {
-          // Fallback: consulta rápida ao repositório GitHub caso esteja rodando localmente via file://
-          try {
-            const repoFiles = await RepoAutoSync.discoverGitHubExcelFiles();
-            const matched = repoFiles.find(f => {
-              const n = Utils.normalizeStr(f.name);
-              if (category === 'finance') {
-                return /(pagamento|controle|financeiro|custo)/.test(n);
-              }
-              return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
-            });
+          const repoFiles = await RepoAutoSync.discoverGitHubExcelFiles();
+          const matched = repoFiles.find(f => {
+            const n = Utils.normalizeStr(f.name);
+            if (category === 'finance') {
+              return /(pagamento|controle|financeiro|custo)/.test(n);
+            }
+            return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
+          });
 
-            if (matched && matched.download_url) {
-              const resp = await Utils.fetchWithTimeout(matched.download_url, 5000);
+          if (matched) {
+            const ghToken = (localStorage.getItem('deluna_gh_token') || '').trim();
+            const ghRepo = (localStorage.getItem('deluna_gh_repo') || matched.repoFullName || '').trim();
+
+            if (ghToken && ghRepo) {
+              const apiUrl = `https://api.github.com/repos/${ghRepo}/contents/${encodeURI(matched.name)}`;
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              try {
+                const resp = await fetch(apiUrl, {
+                  cache: 'no-store',
+                  signal: controller.signal,
+                  headers: {
+                    Authorization: `Bearer ${ghToken}`,
+                    Accept: 'application/vnd.github.v3.raw'
+                  }
+                });
+                if (resp.ok) {
+                  const buf = await resp.arrayBuffer();
+                  if (this.isValidExcelBuffer(buf)) {
+                    return { buf, fname: matched.name };
+                  }
+                }
+              } finally {
+                clearTimeout(timer);
+              }
+            }
+
+            if (matched.download_url) {
+              const resp = await Utils.fetchWithTimeout(matched.download_url, 6000);
               if (resp.ok) {
                 const buf = await resp.arrayBuffer();
                 if (this.isValidExcelBuffer(buf)) {
@@ -1762,8 +1805,8 @@ CREATE TABLE IF NOT EXISTS financial_payments (
                 }
               }
             }
-          } catch (_) {}
-        }
+          }
+        } catch (_) {}
 
         return null;
       },
@@ -2233,20 +2276,53 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           return this._cachedFiles;
         }
         try {
-          const searchResp = await Utils.fetchWithTimeout('https://api.github.com/search/repositories?q=FrotaDeluna+in:name', 4000);
-          if (!searchResp.ok) return [];
-          const searchJson = await searchResp.json();
-          const repoItem = (searchJson.items || []).find(r => (r.name || '').toLowerCase() === 'frotadeluna') || (searchJson.items || [])[0];
-          if (!repoItem || !repoItem.full_name) return [];
+          const customRepo = (localStorage.getItem('deluna_gh_repo') || '').trim();
+          const ghToken = (localStorage.getItem('deluna_gh_token') || '').trim();
+          const headers = { Accept: 'application/vnd.github.v3+json' };
+          if (ghToken) headers.Authorization = `Bearer ${ghToken}`;
 
-          const contentsResp = await Utils.fetchWithTimeout(`https://api.github.com/repos/${repoItem.full_name}/contents`, 4000);
-          if (!contentsResp.ok) return [];
-          const items = await contentsResp.json();
+          let repoFullName = customRepo;
+          if (!repoFullName) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4500);
+            try {
+              const searchResp = await fetch('https://api.github.com/search/repositories?q=FrotaDeluna+in:name', {
+                cache: 'no-store',
+                signal: controller.signal,
+                headers
+              });
+              if (searchResp.ok) {
+                const searchJson = await searchResp.json();
+                const repoItem = (searchJson.items || []).find(r => (r.name || '').toLowerCase() === 'frotadeluna') || (searchJson.items || [])[0];
+                if (repoItem && repoItem.full_name) repoFullName = repoItem.full_name;
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+
+          if (!repoFullName) return [];
+
+          const cCtrl = new AbortController();
+          const cTimer = setTimeout(() => cCtrl.abort(), 4500);
+          let items = [];
+          try {
+            const contentsResp = await fetch(`https://api.github.com/repos/${repoFullName}/contents`, {
+              cache: 'no-store',
+              signal: cCtrl.signal,
+              headers
+            });
+            if (!contentsResp.ok) return [];
+            items = await contentsResp.json();
+          } finally {
+            clearTimeout(cTimer);
+          }
+
           if (!Array.isArray(items)) return [];
 
           const xlsxFiles = items
             .filter(item => item.type === 'file' && /\.(xlsx|xls)$/i.test(item.name || ''))
-            .map(item => ({ name: item.name, download_url: item.download_url, sha: item.sha }));
+            .map(item => ({ name: item.name, download_url: item.download_url, sha: item.sha, repoFullName }));
 
           this._cachedFiles = xlsxFiles;
           this._cachedAt = now;
@@ -4380,6 +4456,19 @@ CREATE TABLE IF NOT EXISTS financial_payments (
                 </div>
               </div>
             </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs mt-3 pt-3 border-t border-[#DCE5E2]">
+              <div>
+                <label class="block text-[#6B7280] font-semibold mb-1">Repositório GitHub (Opcional para acesso offline)</label>
+                <input id="cfgGhRepo" type="text" value="${Utils.escapeHTML(localStorage.getItem('deluna_gh_repo') || '')}" placeholder="seu-usuario/FrotaDeluna" class="w-full px-3 py-1.5 rounded bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block text-[#6B7280] font-semibold mb-1">GitHub Token (se o repositório for Privado)</label>
+                <input id="cfgGhToken" type="password" value="${Utils.escapeHTML(localStorage.getItem('deluna_gh_token') || '')}" placeholder="ghp_..." class="w-full px-3 py-1.5 rounded bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div class="flex items-end">
+                <button type="button" onclick="App.saveGitHubRepoConfig()" class="w-full py-1.5 px-3 rounded bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Salvar GitHub &amp; Sincronizar</button>
+              </div>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
@@ -4461,6 +4550,16 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         lucide.createIcons();
       },
 
+      async saveGitHubRepoConfig() {
+        const repoVal = document.getElementById('cfgGhRepo')?.value.trim() || '';
+        const tokenVal = document.getElementById('cfgGhToken')?.value.trim() || '';
+        localStorage.setItem('deluna_gh_repo', repoVal);
+        localStorage.setItem('deluna_gh_token', tokenVal);
+        RepoAutoSync._cachedFiles = null;
+        UI.toast('Configuração do GitHub salva! Sincronizando...', 'info');
+        await CloudSync.manualSync();
+      },
+
       copySupabaseSQL() {
         const ta = document.createElement('textarea');
         ta.value = SUPABASE_SCHEMA_SQL;
@@ -4477,7 +4576,11 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         Pages.renderLoadingState(`Buscando "${fname || 'planilha base'}" no repositório...`);
         const ok = await Importer.autoLoadFromRepository(fname);
         if (!ok) {
-          UI.toast('Arquivo não encontrado via HTTP no repositório. Selecione a planilha manualmente.', 'error');
+          const isFile = window.location && window.location.protocol === 'file:';
+          const msg = isFile
+            ? 'Arquivo aberto localmente (file://): o navegador bloqueia leitura automática de pastas locais. Clique em "Atualizar Base de Frota" ou acesse pelo link online da Vercel.'
+            : `Planilha "${fname || 'base atualizada + manut betafleet.xlsx'}" não localizada na pasta raiz online. Verifique se o arquivo está na raiz do repositório ou importe manualmente.`;
+          UI.toast(msg, 'error');
           this.renderCurrentPage();
         }
       },
