@@ -233,6 +233,9 @@
         <button data-page="disponibilidade" onclick="Router.go('disponibilidade')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="activity" class="w-4 h-4 shrink-0"></i><span>Disponibilidade</span>
         </button>
+        <button data-page="impactoGrupos" onclick="Router.go('impactoGrupos')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+          <i data-lucide="layers" class="w-4 h-4 shrink-0"></i><span>Impacto dos Grupos</span>
+        </button>
         <button data-page="bases" onclick="Router.go('bases')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="building-2" class="w-4 h-4 shrink-0"></i><span>Análise por Base</span>
         </button>
@@ -249,6 +252,12 @@
         </button>
         <button data-page="sinistros" onclick="Router.go('sinistros')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="shield-alert" class="w-4 h-4 shrink-0"></i><span>Gestão de Sinistros</span>
+        </button>
+
+        <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Contratos &amp; SLA</div>
+        <button data-page="farolSla" onclick="Router.go('farolSla')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="traffic-cone" class="w-4 h-4 shrink-0"></i><span>Farol SLA por Locadora</span></span>
+          <span id="sidebarSlaBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
         </button>
 
         <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Custos &amp; Pagamentos</div>
@@ -472,6 +481,55 @@ CREATE TABLE IF NOT EXISTS financial_payments (
   vencimento TEXT,
   origem_arquivo TEXT,
   updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS daily_vehicle_snapshots (
+  id TEXT PRIMARY KEY,
+  ref_date TEXT, placa TEXT, modelo TEXT, tipo TEXT,
+  embarcador TEXT, unidade_operacional TEXT,
+  status TEXT, disponibilidade TEXT, estado_operacional TEXT,
+  is_disponivel BOOLEAN, data_inicio_operacao TEXT,
+  open_os_count INTEGER DEFAULT 0,
+  primary_os TEXT, primary_os_type TEXT, primary_os_group TEXT,
+  primary_os_problem TEXT, primary_os_oficina TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sla_occurrences (
+  id TEXT PRIMARY KEY,
+  os TEXT, placa TEXT, locadora TEXT, base TEXT,
+  tipo_ocorrencia TEXT, grupo_servico TEXT, problema TEXT,
+  oficina TEXT, status_os TEXT, entrada_iso TEXT, saida_iso TEXT,
+  sla_dias NUMERIC, vencimento_iso TEXT, is_closed BOOLEAN DEFAULT FALSE,
+  first_seen_iso TEXT, last_seen_iso TEXT,
+  last_sla_status TEXT, last_alert_status TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sla_reservations (
+  occurrence_id TEXT PRIMARY KEY,
+  placa TEXT, locadora TEXT, base TEXT, tipo_ocorrencia TEXT,
+  status_solicitacao TEXT, data_solicitacao TEXT, responsavel TEXT,
+  protocolo TEXT, previsao_disponibilizacao TEXT, placa_reserva TEXT,
+  data_disponibilizacao TEXT, data_devolucao TEXT, status_reserva TEXT,
+  observacoes TEXT, updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sla_glosas (
+  occurrence_id TEXT PRIMARY KEY,
+  placa TEXT, locadora TEXT, base TEXT, tipo_ocorrencia TEXT,
+  periodo_indisponibilidade TEXT, vencimento_sla TEXT, dias_atraso NUMERIC,
+  data_solicitacao_reserva TEXT, protocolo_reserva TEXT, evidencias TEXT,
+  numero_fatura TEXT, valor_glosa NUMERIC, responsavel TEXT,
+  status_glosa TEXT, observacoes TEXT, updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sla_alerts_log (
+  id TEXT PRIMARY KEY,
+  occurrence_id TEXT, placa TEXT, locadora TEXT, base TEXT,
+  tipo_ocorrencia TEXT, categoria_alerta TEXT, titulo TEXT,
+  mensagem TEXT, dias_atraso NUMERIC, status_alerta TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(), resolved_at TIMESTAMPTZ
 );`;
 
     /* =========================================================================
@@ -592,20 +650,65 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         const d = new Date();
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       },
-      classifyComponent(problema) {
+      classifyServiceGroup(problema, tipo = '', explicitGroup = '') {
+        if (explicitGroup && String(explicitGroup).trim()) return String(explicitGroup).trim();
         const p = this.normalizeStr(problema);
-        if (!p) return 'Não Especificado';
-        if (/(sinistro|colisao|batida|capotamento|roubo|furto|avaria|choque)/.test(p)) return 'Sinistro / Colisão';
-        if (/(motor|oleo|bico|injetor|turbina|cabecote|correia|vela|pistao|bomba)/.test(p)) return 'Motor';
-        if (/(cambio|embreagem|marcha|transmissao|diferencial|cardan)/.test(p)) return 'Câmbio / Embreagem';
-        if (/(freio|pastilha|disco|lona|abs|cuica|pinca)/.test(p)) return 'Freio';
-        if (/(eletric|bateria|alternador|arranque|farol|lanterna|chicote|fusivel|modulo|sensor|painel)/.test(p)) return 'Elétrica / Iluminação';
-        if (/(suspensao|amortecedor|mola|direcao|pivo|terminal|rolamento|alinhamento|eixo|bucha)/.test(p)) return 'Suspensão / Direção';
-        if (/(arrefecimento|radiador|agua|mangueira|ventoinha|superaquecimento)/.test(p)) return 'Arrefecimento / Radiador';
-        if (/(pneu|roda|estepe|borracharia|calibragem|furo)/.test(p)) return 'Pneus / Rodas';
-        if (/(carroceria|bau|porta|vidro|parabrisa|retrovisor|lataria|pintura|fechadura|assoalho)/.test(p)) return 'Carroceria / Baú';
-        if (/(preventiva|revisao|troca de oleo|filtro)/.test(p)) return 'Revisão Preventiva';
-        return 'Outros';
+        const t = this.normalizeStr(tipo);
+
+        const customMappings = (typeof AppState !== 'undefined' && AppState.settings && Array.isArray(AppState.settings.serviceGroupMappings))
+          ? AppState.settings.serviceGroupMappings
+          : [];
+        for (const rule of customMappings) {
+          const pat = this.normalizeStr(rule?.pattern);
+          const grp = String(rule?.group || '').trim();
+          if (pat && grp && (p.includes(pat) || t.includes(pat))) return grp;
+        }
+
+        if (t.includes('sinistro') || /\b(sinistro|colisao|colidiu|batida|capotamento|roubo|furto|engavetamento)\b/.test(p)) {
+          return 'Sinistro / Colisão';
+        }
+        if (!p) return 'Não classificado';
+        if (/\b(direcao|caixa de direcao|suspensao|amortecedor|mola|molas|pivo|terminal|terminais|rolamento|alinhamento|eixo|bucha)\b/.test(p)) {
+          return 'Suspensão / Direção';
+        }
+        if (/\b(cambio|embreagem|marcha|transmissao|diferencial|cardan|trambulador)\b/.test(p)) {
+          return 'Câmbio / Embreagem';
+        }
+        if (/\b(lanternagem|funilaria|carroceria|bau|porta|vidro|parabrisa|retrovisor|lataria|pintura|fechadura|assoalho|parachoque)\b/.test(p)) {
+          return 'Carroceria / Funilaria / Baú';
+        }
+        if (/\b(eletric\w*|bateria|alternador|arranque|farol|lanterna|lampada\w*|luz\w*|chicote|fusivel|modulo|sensor|painel|nao liga|desligou em rota|camera)\b/.test(p)) {
+          return 'Elétrica / Iluminação';
+        }
+        if (/\b(freio\w*|pastilha\w*|disco\w*|lona\w*|abs|cuica|pinca)\b/.test(p)) {
+          return 'Freios';
+        }
+        if (/\b(motor|bico\w*|injetor\w*|injecao|turbina|cabecote|correia|vela\w*|pistao|bomba\w*|perda de potencia|acelerando|troca de oleo)\b/.test(p)) {
+          return 'Motor / Injeção';
+        }
+        if (/\b(arrefecimento|radiador|agua|mangueira|ventoinha|superaquecimento)\b/.test(p)) {
+          return 'Arrefecimento / Radiador';
+        }
+        if (/\b(pneu\w*|roda\w*|estepe|borracharia|calibragem|furo)\b/.test(p)) {
+          return 'Pneus / Rodas';
+        }
+        if (/\b(preventiva|revisao|filtro\w*)\b/.test(p)) {
+          return 'Revisão Preventiva';
+        }
+        return 'Não classificado';
+      },
+      classifyComponent(problema) {
+        return this.classifyServiceGroup(problema, '', '');
+      },
+      classifyMaintType(tipo, isSinistro = false) {
+        if (isSinistro) return 'Sinistro';
+        const t = this.normalizeStr(tipo);
+        if (!t) return 'Tipo não identificado';
+        if (t.includes('sinistro')) return 'Sinistro';
+        if (t.includes('preditiv')) return 'Preditiva';
+        if (t.includes('preventiv') || t.includes('revisao')) return 'Preventiva';
+        if (t.includes('corretiv')) return 'Corretiva';
+        return 'Tipo não identificado';
       },
       withTimeout(promise, ms = 8000, fallbackValue = null) {
         let timer;
@@ -659,18 +762,23 @@ CREATE TABLE IF NOT EXISTS financial_payments (
     class HistRepository {
       constructor() {
         this.dbName = 'FleetBI_HistDB';
-        this.dbVersion = 2;
+        this.dbVersion = 3;
         this.db = null;
         this.initPromise = null;
         this.memStores = {
           vehicles: new Map(),
           maintenance: new Map(),
           dailyMaintSnapshots: new Map(),
+          dailyVehicleSnapshots: new Map(),
           dailyAvailability: new Map(),
           auditLogs: new Map(),
           imports: new Map(),
           settings: new Map(),
-          financialPayments: new Map()
+          financialPayments: new Map(),
+          slaOccurrences: new Map(),
+          slaReservations: new Map(),
+          slaGlosas: new Map(),
+          slaAlertsLog: new Map()
         };
         this._autoId = 1;
       }
@@ -680,9 +788,14 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           vehicles: 'placa',
           maintenance: 'os',
           dailyMaintSnapshots: 'id',
+          dailyVehicleSnapshots: 'id',
           dailyAvailability: 'refDate',
           settings: 'key',
-          financialPayments: 'id'
+          financialPayments: 'id',
+          slaOccurrences: 'id',
+          slaReservations: 'occurrence_id',
+          slaGlosas: 'occurrence_id',
+          slaAlertsLog: 'id'
         };
         return map[storeName] || 'id';
       }
@@ -691,11 +804,16 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         if (!db.objectStoreNames.contains('vehicles')) db.createObjectStore('vehicles', { keyPath: 'placa' });
         if (!db.objectStoreNames.contains('maintenance')) db.createObjectStore('maintenance', { keyPath: 'os' });
         if (!db.objectStoreNames.contains('dailyMaintSnapshots')) db.createObjectStore('dailyMaintSnapshots', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('dailyVehicleSnapshots')) db.createObjectStore('dailyVehicleSnapshots', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('dailyAvailability')) db.createObjectStore('dailyAvailability', { keyPath: 'refDate' });
         if (!db.objectStoreNames.contains('auditLogs')) db.createObjectStore('auditLogs', { keyPath: 'id', autoIncrement: true });
         if (!db.objectStoreNames.contains('imports')) db.createObjectStore('imports', { keyPath: 'id', autoIncrement: true });
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
         if (!db.objectStoreNames.contains('financialPayments')) db.createObjectStore('financialPayments', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('slaOccurrences')) db.createObjectStore('slaOccurrences', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('slaReservations')) db.createObjectStore('slaReservations', { keyPath: 'occurrence_id' });
+        if (!db.objectStoreNames.contains('slaGlosas')) db.createObjectStore('slaGlosas', { keyPath: 'occurrence_id' });
+        if (!db.objectStoreNames.contains('slaAlertsLog')) db.createObjectStore('slaAlertsLog', { keyPath: 'id' });
       }
 
       _openDB(version = null) {
@@ -876,15 +994,15 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       }
 
       async clearAll() {
-        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments'];
+        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyVehicleSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments', 'slaOccurrences', 'slaReservations', 'slaGlosas', 'slaAlertsLog'];
         for (const s of stores) {
           await this.clearStore(s);
         }
       }
 
       async exportFullBackup() {
-        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments'];
-        const data = { exportedAt: new Date().toISOString(), app: 'FleetBI_HistDB', version: 2, stores: {} };
+        const stores = ['vehicles', 'maintenance', 'dailyMaintSnapshots', 'dailyVehicleSnapshots', 'dailyAvailability', 'auditLogs', 'imports', 'settings', 'financialPayments', 'slaOccurrences', 'slaReservations', 'slaGlosas', 'slaAlertsLog'];
+        const data = { exportedAt: new Date().toISOString(), app: 'FleetBI_HistDB', version: 3, stores: {} };
         for (const s of stores) data.stores[s] = await this.getAll(s);
         return data;
       }
@@ -922,7 +1040,16 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       pesoFreq: 30,
       pesoDias: 35,
       pesoCusto: 20,
-      pesoRecorr: 15
+      pesoRecorr: 15,
+      serviceGroupMappings: [],
+      osGroupOverrides: {},
+      slaPreventivaDias: 1,
+      slaCorretivaDias: 3,
+      slaPreditivaDias: null,
+      slaSinistroDias: 15,
+      slaPadraoDias: 3,
+      slaAvisoHoras: 24,
+      slaAuthorizedRoles: 'admin, coordenador, gestor, analista'
     };
 
     const AppState = {
@@ -930,10 +1057,15 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       vehicles: [],
       maintenance: [],
       dailyMaintSnapshots: [],
+      dailyVehicleSnapshots: [],
       dailyAvailability: [],
       auditLogs: [],
       imports: [],
       financialPayments: [],
+      slaOccurrences: [],
+      slaReservations: [],
+      slaGlosas: [],
+      slaAlertsLog: [],
       financeState: {
         subTab: 'graficos',
         selectedBaseTop: '',
@@ -965,6 +1097,44 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       baseRankingCriterion: 'pct',
       selectedVehiclePlate: '',
       pendingImportPayload: null,
+      dispUI: {
+        chartMode: 'pct',
+        selectedBase: '',
+        dateFrom: '',
+        dateTo: '',
+        movSearchPlaca: '',
+        movFilterTipo: '',
+        movFilterMotivo: '',
+        movSortCol: 'date',
+        movSortAsc: false,
+        grpBase: '',
+        grpCompareA: '',
+        grpCompareB: ''
+      },
+      alertasUI: {
+        filterBase: '',
+        filterLocadora: '',
+        filterStatus: '',
+        searchPlaca: '',
+        entryFrom: '',
+        entryTo: '',
+        sortDaysAsc: false
+      },
+      slaUI: {
+        selectedLocadora: '',
+        filterLocadora: '',
+        filterBase: '',
+        filterTipo: '',
+        dateFrom: '',
+        dateTo: '',
+        filterFarol: '',
+        filterReserva: '',
+        filterGlosa: '',
+        sortCol: 'atraso',
+        sortAsc: false,
+        operatorRole: 'coordenador',
+        operatorName: ''
+      },
       authMode: 'signin',
       isOfflineMode: false,
       currentUser: null
@@ -1259,6 +1429,57 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           return true;
         } catch (err) {
           console.warn('Aviso ao buscar dados do Supabase:', err.message);
+          return false;
+        }
+      },
+
+      async syncSlaDataToCloud({ occurrences = null, reservations = null, glosas = null, alerts = null } = {}) {
+        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        try {
+          if (Array.isArray(occurrences) && occurrences.length > 0) {
+            await this.upsertChunks('sla_occurrences', occurrences.map(o => ({
+              id: o.id, os: o.os, placa: o.placa, locadora: o.locadora, base: o.base,
+              tipo_ocorrencia: o.tipoOcorrencia, grupo_servico: o.grupoServico, problema: o.problema,
+              oficina: o.oficina, status_os: o.statusOS, entrada_iso: o.entradaISO, saida_iso: o.saidaISO,
+              sla_dias: o.slaDias, vencimento_iso: o.vencimentoISO, is_closed: !!o.isClosed,
+              first_seen_iso: o.firstSeenISO, last_seen_iso: o.lastSeenISO,
+              last_sla_status: o.lastSlaStatus || '', last_alert_status: o.lastAlertStatus || '',
+              updated_at: new Date().toISOString()
+            })), 'id');
+          }
+          if (Array.isArray(reservations) && reservations.length > 0) {
+            await this.upsertChunks('sla_reservations', reservations.map(r => ({
+              occurrence_id: r.occurrence_id, placa: r.placa, locadora: r.locadora, base: r.base,
+              tipo_ocorrencia: r.tipo_ocorrencia, status_solicitacao: r.status_solicitacao,
+              data_solicitacao: r.data_solicitacao, responsavel: r.responsavel, protocolo: r.protocolo,
+              previsao_disponibilizacao: r.previsao_disponibilizacao, placa_reserva: r.placa_reserva,
+              data_disponibilizacao: r.data_disponibilizacao, data_devolucao: r.data_devolucao,
+              status_reserva: r.status_reserva, observacoes: r.observacoes,
+              updated_at: new Date().toISOString()
+            })), 'occurrence_id');
+          }
+          if (Array.isArray(glosas) && glosas.length > 0) {
+            await this.upsertChunks('sla_glosas', glosas.map(g => ({
+              occurrence_id: g.occurrence_id, placa: g.placa, locadora: g.locadora, base: g.base,
+              tipo_ocorrencia: g.tipo_ocorrencia, periodo_indisponibilidade: g.periodo_indisponibilidade,
+              vencimento_sla: g.vencimento_sla, dias_atraso: g.dias_atraso,
+              data_solicitacao_reserva: g.data_solicitacao_reserva, protocolo_reserva: g.protocolo_reserva,
+              evidencias: g.evidencias, numero_fatura: g.numero_fatura, valor_glosa: g.valor_glosa,
+              responsavel: g.responsavel, status_glosa: g.status_glosa, observacoes: g.observacoes,
+              updated_at: new Date().toISOString()
+            })), 'occurrence_id');
+          }
+          if (Array.isArray(alerts) && alerts.length > 0) {
+            await this.upsertChunks('sla_alerts_log', alerts.map(a => ({
+              id: a.id, occurrence_id: a.occurrence_id, placa: a.placa, locadora: a.locadora,
+              base: a.base, tipo_ocorrencia: a.tipo_ocorrencia, categoria_alerta: a.categoria_alerta,
+              titulo: a.titulo, mensagem: a.mensagem, dias_atraso: a.dias_atraso,
+              status_alerta: a.status_alerta, created_at: a.created_at || new Date().toISOString(),
+              resolved_at: a.resolved_at || null
+            })), 'id');
+          }
+          return true;
+        } catch (_) {
           return false;
         }
       },
@@ -1778,6 +1999,632 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           .sort((a, b) => b.score - a.score);
 
         return { alerts, criticalVehicles };
+      },
+
+      getOSServiceGroup(os) {
+        if (!os) return 'Não classificado';
+        const overrides = AppState.settings?.osGroupOverrides || {};
+        if (os.os && overrides[os.os]) return overrides[os.os];
+        return Utils.classifyServiceGroup(os.problema, os.tipo, os.grupoServico);
+      },
+
+      getOSMaintCategory(os) {
+        if (!os) return 'Tipo não identificado';
+        const isSin = this.isOSSinistro(os);
+        return Utils.classifyMaintType(os.tipo, isSin);
+      },
+
+      getPrimaryResponsibleOS(openOSList, refDate) {
+        if (!openOSList || openOSList.length === 0) return null;
+        const sinOS = openOSList.filter(o => this.isOSSinistro(o));
+        const pool = sinOS.length > 0 ? sinOS : openOSList;
+        return [...pool].sort((a, b) => {
+          const da = this.getDiasOficina(a, refDate) ?? -1;
+          const db = this.getDiasOficina(b, refDate) ?? -1;
+          if (db !== da) return db - da;
+          const ea = a.entrada || '9999-99-99';
+          const eb = b.entrada || '9999-99-99';
+          if (ea !== eb) return ea.localeCompare(eb);
+          return (b.custoAprovado ?? b.custoEstimado ?? 0) - (a.custoAprovado ?? a.custoEstimado ?? 0);
+        })[0];
+      },
+
+      buildVehicleDailyTimeline() {
+        const dates = this.getAvailableRefDates();
+        const availByDate = {};
+        AppState.dailyAvailability.forEach(a => { availByDate[a.refDate] = a; });
+
+        const vsByDatePlate = {};
+        (AppState.dailyVehicleSnapshots || []).forEach(vs => {
+          if (!vsByDatePlate[vs.refDate]) vsByDatePlate[vs.refDate] = {};
+          vsByDatePlate[vs.refDate][vs.placa] = vs;
+        });
+
+        const msByDatePlate = {};
+        (AppState.dailyMaintSnapshots || []).forEach(ms => {
+          if (!ms.placa) return;
+          if (!msByDatePlate[ms.refDate]) msByDatePlate[ms.refDate] = {};
+          if (!msByDatePlate[ms.refDate][ms.placa]) msByDatePlate[ms.refDate][ms.placa] = [];
+          msByDatePlate[ms.refDate][ms.placa].push(ms);
+        });
+
+        const latestDate = this.getLatestRefDate();
+        const latestState = this.computeFleetState({ refDate: latestDate });
+        const latestEnrichedMap = {};
+        latestState.allEnriched.forEach(v => { latestEnrichedMap[v.placa] = v; });
+
+        const allVehMap = {};
+        AppState.vehicles.forEach(v => { allVehMap[v.placa] = v; });
+
+        const baseLogs = [...AppState.auditLogs]
+          .filter(l => l.campo === 'Base' && l.placa && l.placa !== '—')
+          .sort((a, b) => (a.refDate || '').localeCompare(b.refDate || ''));
+
+        const perDate = {};
+        dates.forEach(d => {
+          const av = availByDate[d];
+          const isCompleto = av && av.statusCompletude === 'completo';
+          const vsMap = vsByDatePlate[d] || {};
+          const msMap = msByDatePlate[d] || {};
+          const platesSet = new Set([
+            ...Object.keys(vsMap),
+            ...Object.keys(msMap),
+            ...(d === latestDate ? Object.keys(latestEnrichedMap) : [])
+          ]);
+
+          perDate[d] = { refDate: d, isCompleto: !!isCompleto, vehicles: {} };
+
+          platesSet.forEach(placa => {
+            const vs = vsMap[placa];
+            const osList = msMap[placa] || [];
+            const openOS = osList.filter(o => this.isOSOpen(o));
+            const primaryOS = this.getPrimaryResponsibleOS(openOS, d);
+            const latestV = latestEnrichedMap[placa];
+            const rawV = allVehMap[placa];
+            const locadora = typeof SlaEngine !== 'undefined' ? SlaEngine.identifyLocadora(rawV || latestV, primaryOS) : (rawV?.proprietario || 'Locadora não identificada');
+
+            if (vs) {
+              perDate[d].vehicles[placa] = {
+                placa,
+                base: vs.unidadeOperacional || 'Sem Base',
+                locadora,
+                estadoOperacional: vs.estadoOperacional,
+                isDisponivel: vs.isDisponivel,
+                confirmed: true,
+                openOS,
+                primaryOS,
+                dataInicioOperacao: vs.dataInicioOperacao || rawV?.dataInicioOperacao || null
+              };
+            } else if (d === latestDate && latestV) {
+              perDate[d].vehicles[placa] = {
+                placa,
+                base: latestV.unidadeOperacional || 'Sem Base',
+                locadora,
+                estadoOperacional: latestV.estadoOperacional,
+                isDisponivel: latestV.isDisponivel,
+                confirmed: true,
+                openOS: latestV.openOS,
+                primaryOS: this.getPrimaryResponsibleOS(latestV.openOS, d),
+                dataInicioOperacao: latestV.dataInicioOperacao || null
+              };
+            } else {
+              let base = openOS[0]?.unidadeOperacional || osList[0]?.unidadeOperacional || rawV?.unidadeOperacional || 'Sem Base';
+              for (const lg of baseLogs) {
+                if (lg.placa === placa && lg.refDate > d && lg.valorAnterior && lg.valorAnterior !== '—') {
+                  base = lg.valorAnterior;
+                  break;
+                }
+              }
+              if (openOS.length > 0) {
+                const isSin = openOS.some(o => this.isOSSinistro(o));
+                perDate[d].vehicles[placa] = {
+                  placa, base, locadora,
+                  estadoOperacional: isSin ? 'SINISTRO' : 'MANUTENCAO',
+                  isDisponivel: false, confirmed: true, openOS, primaryOS,
+                  dataInicioOperacao: rawV?.dataInicioOperacao || null
+                };
+              } else if (osList.length > 0 && osList.some(o => o.saidaReal && o.saidaReal <= d)) {
+                perDate[d].vehicles[placa] = {
+                  placa, base, locadora,
+                  estadoOperacional: 'DISPONIVEL',
+                  isDisponivel: true, confirmed: true, openOS: [], primaryOS: null,
+                  dataInicioOperacao: rawV?.dataInicioOperacao || null
+                };
+              } else {
+                perDate[d].vehicles[placa] = {
+                  placa, base, locadora,
+                  estadoOperacional: 'DESCONHECIDO',
+                  isDisponivel: null, confirmed: false, openOS: [], primaryOS: null,
+                  dataInicioOperacao: rawV?.dataInicioOperacao || null
+                };
+              }
+            }
+          });
+        });
+
+        return { dates, perDate };
+      },
+
+      computeDisponibilidadeEvolution({ base = '', dateFrom = '', dateTo = '' } = {}) {
+        const allDates = this.getAvailableRefDates();
+        const filteredDates = allDates.filter(d => {
+          if (dateFrom && d < dateFrom) return false;
+          if (dateTo && d > dateTo) return false;
+          return true;
+        });
+
+        const availByDate = {};
+        AppState.dailyAvailability.forEach(a => { availByDate[a.refDate] = a; });
+
+        const latestDate = this.getLatestRefDate();
+        const latestFleet = this.computeFleetState({ refDate: latestDate, base });
+        const timeline = this.buildVehicleDailyTimeline();
+
+        const series = [];
+        filteredDates.forEach(d => {
+          const av = availByDate[d];
+          if (!base) {
+            if (av && av.statusCompletude === 'completo') {
+              series.push({
+                refDate: d,
+                totalAtivos: av.totalAtivos ?? 0,
+                disponiveis: av.disponiveis ?? 0,
+                emManutencao: av.emManutencao ?? 0,
+                emSinistro: av.emSinistro ?? 0,
+                outrosIndisponiveis: av.outrosIndisponiveis ?? 0,
+                indisponiveis: (av.totalAtivos ?? 0) - (av.disponiveis ?? 0),
+                pctDisponibilidade: av.pctDisponibilidade !== null ? Number(av.pctDisponibilidade) : null
+              });
+            } else if (d === latestDate && latestFleet.kpis.total > 0) {
+              const k = latestFleet.kpis;
+              series.push({
+                refDate: d,
+                totalAtivos: k.total,
+                disponiveis: k.totalDisponiveis,
+                emManutencao: k.emManutencao,
+                emSinistro: k.emSinistro,
+                outrosIndisponiveis: k.outrosParados,
+                indisponiveis: k.totalIndisponiveis,
+                pctDisponibilidade: k.pctDisponibilidade
+              });
+            }
+          } else {
+            if (av && av.statusCompletude === 'completo' && av.porBase && av.porBase[base]) {
+              const bData = av.porBase[base];
+              const tot = bData.total || 0;
+              const disp = bData.disponiveis || 0;
+              const manut = bData.manutencao || 0;
+              const sin = bData.sinistro || 0;
+              const outros = bData.outros !== undefined ? bData.outros : Math.max(0, tot - disp - manut - sin);
+              series.push({
+                refDate: d, totalAtivos: tot, disponiveis: disp, emManutencao: manut, emSinistro: sin,
+                outrosIndisponiveis: outros, indisponiveis: tot - disp,
+                pctDisponibilidade: tot > 0 ? (disp / tot) * 100 : null
+              });
+            } else if (timeline.perDate[d] && timeline.perDate[d].isCompleto) {
+              const baseVehs = Object.values(timeline.perDate[d].vehicles).filter(v => v.base === base && v.confirmed);
+              const tot = baseVehs.length;
+              const disp = baseVehs.filter(v => v.isDisponivel).length;
+              const manut = baseVehs.filter(v => v.estadoOperacional === 'MANUTENCAO').length;
+              const sin = baseVehs.filter(v => v.estadoOperacional === 'SINISTRO').length;
+              const outros = baseVehs.filter(v => v.estadoOperacional === 'OUTROS').length;
+              if (tot > 0 || d === latestDate) {
+                series.push({
+                  refDate: d, totalAtivos: tot, disponiveis: disp, emManutencao: manut, emSinistro: sin,
+                  outrosIndisponiveis: outros, indisponiveis: tot - disp,
+                  pctDisponibilidade: tot > 0 ? (disp / tot) * 100 : null
+                });
+              }
+            } else if (d === latestDate) {
+              const k = latestFleet.kpis;
+              series.push({
+                refDate: d, totalAtivos: k.total, disponiveis: k.totalDisponiveis, emManutencao: k.emManutencao,
+                emSinistro: k.emSinistro, outrosIndisponiveis: k.outrosParados, indisponiveis: k.totalIndisponiveis,
+                pctDisponibilidade: k.pctDisponibilidade
+              });
+            }
+          }
+        });
+
+        const currentPoint = series.length > 0 ? series[series.length - 1] : null;
+        const prevPoint = series.length > 1 ? series[series.length - 2] : null;
+        const variacaoPP = (currentPoint && prevPoint && currentPoint.pctDisponibilidade !== null && prevPoint.pctDisponibilidade !== null)
+          ? Number((currentPoint.pctDisponibilidade - prevPoint.pctDisponibilidade).toFixed(2))
+          : null;
+
+        const allBases = [...new Set(AppState.vehicles.filter(v => v.ativoNaBase !== false).map(v => v.unidadeOperacional || 'Sem Base'))].sort();
+        const currAv = currentPoint ? availByDate[currentPoint.refDate] : null;
+        const prevAv = prevPoint ? availByDate[prevPoint.refDate] : null;
+
+        const baseComparison = allBases.map(bName => {
+          const getBaseSnap = (avObj, refD) => {
+            if (!refD) return null;
+            if (avObj && avObj.porBase && avObj.porBase[bName]) {
+              const bd = avObj.porBase[bName];
+              const tot = bd.total || 0;
+              const disp = bd.disponiveis || 0;
+              return { total: tot, disponiveis: disp, indisponiveis: tot - disp, manutencao: bd.manutencao || 0, sinistro: bd.sinistro || 0, pct: tot > 0 ? (disp / tot) * 100 : null };
+            }
+            const dayObj = timeline.perDate[refD];
+            if (dayObj && dayObj.isCompleto) {
+              const list = Object.values(dayObj.vehicles).filter(v => v.base === bName && v.confirmed);
+              const tot = list.length;
+              const disp = list.filter(v => v.isDisponivel).length;
+              const manut = list.filter(v => v.estadoOperacional === 'MANUTENCAO').length;
+              const sin = list.filter(v => v.estadoOperacional === 'SINISTRO').length;
+              return { total: tot, disponiveis: disp, indisponiveis: tot - disp, manutencao: manut, sinistro: sin, pct: tot > 0 ? (disp / tot) * 100 : null };
+            }
+            return null;
+          };
+
+          const cSnap = getBaseSnap(currAv, currentPoint?.refDate);
+          const pSnap = getBaseSnap(prevAv, prevPoint?.refDate);
+          const delta = (cSnap && pSnap && cSnap.pct !== null && pSnap.pct !== null)
+            ? Number((cSnap.pct - pSnap.pct).toFixed(2))
+            : null;
+
+          return {
+            base: bName,
+            total: cSnap?.total ?? 0,
+            disponiveis: cSnap?.disponiveis ?? 0,
+            indisponiveis: cSnap?.indisponiveis ?? 0,
+            manutencao: cSnap?.manutencao ?? 0,
+            sinistro: cSnap?.sinistro ?? 0,
+            pctAtual: cSnap?.pct ?? null,
+            pctAnterior: pSnap?.pct ?? null,
+            variacaoPP: delta
+          };
+        }).filter(x => x.total > 0 || x.pctAnterior !== null)
+          .sort((a, b) => (a.pctAtual ?? 999) - (b.pctAtual ?? 999));
+
+        return { allDates, filteredDates, series, currentPoint, prevPoint, variacaoPP, baseComparison };
+      },
+
+      estadoLabelBR(estado) {
+        const map = {
+          OPERACAO: 'Em Operação',
+          DISPONIVEL: 'Disponível',
+          MANUTENCAO: 'Em Manutenção',
+          SINISTRO: 'Em Sinistro',
+          OUTROS: 'Indisponível (Outros)',
+          DESCONHECIDO: 'Sem histórico suficiente'
+        };
+        return map[estado] || estado || 'Não informado';
+      },
+
+      computeFleetMovements({ base = '', locadora = '', dateFrom = '', dateTo = '', searchPlaca = '', filterTipo = '', filterMotivo = '', sortCol = 'date', sortAsc = false } = {}) {
+        const { dates, perDate } = this.buildVehicleDailyTimeline();
+        const allMovements = [];
+
+        for (let t = 1; t < dates.length; t++) {
+          const dPrev = dates[t - 1];
+          const dCurr = dates[t];
+          const snapPrev = perDate[dPrev];
+          const snapCurr = perDate[dCurr];
+          const allPlates = new Set([...Object.keys(snapPrev.vehicles), ...Object.keys(snapCurr.vehicles)]);
+
+          allPlates.forEach(placa => {
+            const vp = snapPrev.vehicles[placa];
+            const vc = snapCurr.vehicles[placa];
+
+            if (!vp && vc) {
+              if (vc.dataInicioOperacao && vc.dataInicioOperacao === dCurr && vc.isDisponivel === true) {
+                allMovements.push({
+                  date: dCurr, placa, base: vc.base || 'Sem Base', locadora: vc.locadora || 'Locadora não identificada',
+                  baseOrigem: '', baseDestino: vc.base || 'Sem Base',
+                  statusAnterior: 'Cadastro Novo', statusAtual: this.estadoLabelBR(vc.estadoOperacional),
+                  tipoMovimentacao: 'ENTRADA_FROTA', grupoServico: '—', motivo: 'Entrada na frota'
+                });
+              } else {
+                allMovements.push({
+                  date: dCurr, placa, base: vc.base || 'Sem Base', locadora: vc.locadora || 'Locadora não identificada',
+                  baseOrigem: '', baseDestino: vc.base || 'Sem Base',
+                  statusAnterior: 'Sem registro anterior', statusAtual: this.estadoLabelBR(vc.estadoOperacional),
+                  tipoMovimentacao: 'NAO_CONFIRMADA', grupoServico: '—',
+                  motivo: 'Movimentação não confirmada (placa nova sem histórico anterior)'
+                });
+              }
+              return;
+            }
+
+            if (vp && !vc) {
+              allMovements.push({
+                date: dCurr, placa, base: vp.base || 'Sem Base', locadora: vp.locadora || 'Locadora não identificada',
+                baseOrigem: vp.base || 'Sem Base', baseDestino: '',
+                statusAnterior: this.estadoLabelBR(vp.estadoOperacional), statusAtual: 'Ausente na planilha',
+                tipoMovimentacao: 'NAO_CONFIRMADA', grupoServico: '—',
+                motivo: 'Movimentação não confirmada (ausência na base da data)'
+              });
+              return;
+            }
+
+            const basePrev = (vp.base || '').trim();
+            const baseCurr = (vc.base || '').trim();
+            const baseChanged = basePrev && baseCurr && basePrev !== 'Sem Base' && baseCurr !== 'Sem Base' && basePrev !== baseCurr;
+
+            if (baseChanged) {
+              allMovements.push({
+                date: dCurr, placa, base: baseCurr, locadora: vc.locadora || vp.locadora || 'Locadora não identificada',
+                baseOrigem: basePrev, baseDestino: baseCurr,
+                statusAnterior: this.estadoLabelBR(vp.estadoOperacional), statusAtual: this.estadoLabelBR(vc.estadoOperacional),
+                tipoMovimentacao: 'TRANSFERENCIA_BASE', grupoServico: '—',
+                motivo: `Transferência entre bases (${basePrev} → ${baseCurr})`
+              });
+            }
+
+            // Apenas mudanças efetivas de disponibilidade são contabilizadas como entrada/saída
+            if (vp.confirmed && vc.confirmed && vp.isDisponivel !== null && vc.isDisponivel !== null) {
+              if (vp.isDisponivel === false && vc.isDisponivel === true) {
+                const isSin = vp.estadoOperacional === 'SINISTRO';
+                const grp = vp.primaryOS ? this.getOSServiceGroup(vp.primaryOS) : 'Não classificado';
+                allMovements.push({
+                  date: dCurr, placa, base: baseCurr || basePrev || 'Sem Base',
+                  locadora: vc.locadora || vp.locadora || 'Locadora não identificada',
+                  baseOrigem: basePrev, baseDestino: baseCurr,
+                  statusAnterior: this.estadoLabelBR(vp.estadoOperacional), statusAtual: this.estadoLabelBR(vc.estadoOperacional),
+                  tipoMovimentacao: isSin ? 'LIBERACAO_SINISTRO' : 'LIBERACAO_MANUTENCAO',
+                  grupoServico: grp,
+                  motivo: isSin ? 'Liberação de sinistro' : 'Liberação de manutenção'
+                });
+              } else if (vp.isDisponivel === true && vc.isDisponivel === false) {
+                const pOS = vc.primaryOS;
+                const isSin = vc.estadoOperacional === 'SINISTRO' || (pOS && this.isOSSinistro(pOS));
+                const grp = pOS ? this.getOSServiceGroup(pOS) : 'Não classificado';
+                allMovements.push({
+                  date: dCurr, placa, base: baseCurr || basePrev || 'Sem Base',
+                  locadora: vc.locadora || vp.locadora || 'Locadora não identificada',
+                  baseOrigem: basePrev, baseDestino: baseCurr,
+                  statusAnterior: this.estadoLabelBR(vp.estadoOperacional), statusAtual: this.estadoLabelBR(vc.estadoOperacional),
+                  tipoMovimentacao: isSin ? 'ENTRADA_SINISTRO' : 'ENTRADA_MANUTENCAO',
+                  grupoServico: grp,
+                  motivo: pOS?.problema || (isSin ? 'Entrada em sinistro' : 'Entrada em manutenção')
+                });
+              }
+            }
+          });
+        }
+
+        const qPlaca = Utils.normalizePlate(searchPlaca);
+        const qMotivo = Utils.normalizeStr(filterMotivo);
+
+        const filtered = allMovements.filter(m => {
+          if (dateFrom && m.date < dateFrom) return false;
+          if (dateTo && m.date > dateTo) return false;
+          if (locadora && m.locadora !== locadora) return false;
+          if (base) {
+            if (m.tipoMovimentacao === 'TRANSFERENCIA_BASE') {
+              if (m.baseOrigem !== base && m.baseDestino !== base) return false;
+            } else if (m.base !== base) {
+              return false;
+            }
+          }
+          if (qPlaca && !m.placa.includes(qPlaca)) return false;
+          if (filterTipo && m.tipoMovimentacao !== filterTipo) return false;
+          if (qMotivo && !Utils.normalizeStr(m.motivo).includes(qMotivo)) return false;
+          return true;
+        });
+
+        filtered.sort((a, b) => {
+          let cmp = 0;
+          if (sortCol === 'placa') cmp = a.placa.localeCompare(b.placa);
+          else if (sortCol === 'base') cmp = (a.base || '').localeCompare(b.base || '');
+          else if (sortCol === 'tipo') cmp = a.tipoMovimentacao.localeCompare(b.tipoMovimentacao);
+          else cmp = a.date.localeCompare(b.date);
+          if (cmp === 0) cmp = a.placa.localeCompare(b.placa);
+          return sortAsc ? cmp : -cmp;
+        });
+
+        const isEntradaOp = (t) => ['LIBERACAO_MANUTENCAO', 'LIBERACAO_SINISTRO', 'ENTRADA_FROTA'].includes(t);
+        const isSaidaOp = (t) => ['ENTRADA_MANUTENCAO', 'ENTRADA_SINISTRO', 'SAIDA_FROTA'].includes(t);
+
+        const entradas = filtered.filter(m => isEntradaOp(m.tipoMovimentacao));
+        const saidas = filtered.filter(m => isSaidaOp(m.tipoMovimentacao));
+        const transferencias = filtered.filter(m => m.tipoMovimentacao === 'TRANSFERENCIA_BASE');
+        const naoConfirmadas = filtered.filter(m => m.tipoMovimentacao === 'NAO_CONFIRMADA');
+
+        const countByBase = (arr) => {
+          const map = {};
+          arr.forEach(x => { const b = x.base || 'Sem Base'; map[b] = (map[b] || 0) + 1; });
+          return Object.entries(map).sort((a, b) => b[1] - a[1]);
+        };
+
+        return {
+          hasEnoughHistory: dates.length >= 2,
+          totalDates: dates.length,
+          movements: filtered,
+          summary: {
+            totalEntradas: entradas.length,
+            totalSaidas: saidas.length,
+            saldoLiquido: entradas.length - saidas.length,
+            totalTransferencias: transferencias.length,
+            totalNaoConfirmadas: naoConfirmadas.length,
+            topBasesEntradas: countByBase(entradas).slice(0, 3),
+            topBasesSaidas: countByBase(saidas).slice(0, 3)
+          }
+        };
+      },
+
+      computeServiceGroupImpact(state, selectedBase = '') {
+        const refDate = state.refDate;
+        const poolVehicles = state.allEnriched.filter(v => {
+          if (selectedBase && (v.unidadeOperacional || 'Sem Base') !== selectedBase) return false;
+          return !v.isDisponivel;
+        });
+
+        const totalIndisp = poolVehicles.length;
+        const groupMap = {};
+
+        const ensureGroup = (gName) => {
+          if (!groupMap[gName]) {
+            groupMap[gName] = {
+              grupo: gName, veiculosIndisp: 0, placasPrimary: new Set(), placasOS: new Set(),
+              osCount: 0, diasSum: 0, diasCount: 0, basesCount: {}
+            };
+          }
+          return groupMap[gName];
+        };
+
+        poolVehicles.forEach(v => {
+          const primaryOS = this.getPrimaryResponsibleOS(v.openOS, refDate);
+          const gName = primaryOS ? this.getOSServiceGroup(primaryOS) : 'Não classificado';
+          const entry = ensureGroup(gName);
+          entry.veiculosIndisp++;
+          entry.placasPrimary.add(v.placa);
+
+          const bName = v.unidadeOperacional || 'Sem Base';
+          entry.basesCount[bName] = (entry.basesCount[bName] || 0) + 1;
+
+          const dias = primaryOS ? this.getDiasOficina(primaryOS, refDate) : (v.maxDiasAberto > 0 ? v.maxDiasAberto : null);
+          if (dias !== null && !isNaN(dias)) {
+            entry.diasSum += dias;
+            entry.diasCount++;
+          }
+        });
+
+        const openOSPool = state.osSourceDate.filter(o => {
+          if (!this.isOSOpen(o)) return false;
+          const b = o.unidadeOperacional || state.allEnriched.find(v => v.placa === o.placa)?.unidadeOperacional || 'Sem Base';
+          if (selectedBase && b !== selectedBase) return false;
+          return true;
+        });
+
+        openOSPool.forEach(o => {
+          const gName = this.getOSServiceGroup(o);
+          const entry = ensureGroup(gName);
+          entry.osCount++;
+          if (o.placa) entry.placasOS.add(o.placa);
+        });
+
+        const ranking = Object.values(groupMap).map(g => ({
+          grupo: g.grupo,
+          veiculosIndisp: g.veiculosIndisp,
+          placasDistintas: Math.max(g.placasPrimary.size, g.placasOS.size),
+          osCount: g.osCount,
+          diasAcumulados: g.diasSum,
+          pctParticipacao: totalIndisp > 0 ? (g.veiculosIndisp / totalIndisp) * 100 : 0,
+          tempoMedioDias: g.diasCount > 0 ? (g.diasSum / g.diasCount) : null,
+          basesCount: g.basesCount
+        })).sort((a, b) => b.veiculosIndisp - a.veiculosIndisp || b.osCount - a.osCount);
+
+        const allUnavail = state.allEnriched.filter(v => !v.isDisponivel);
+        const baseGroupMatrix = {};
+        const topGroupsNames = ranking.slice(0, 6).map(r => r.grupo);
+
+        allUnavail.forEach(v => {
+          const b = v.unidadeOperacional || 'Sem Base';
+          const pOS = this.getPrimaryResponsibleOS(v.openOS, refDate);
+          const g = pOS ? this.getOSServiceGroup(pOS) : 'Não classificado';
+          if (!baseGroupMatrix[b]) baseGroupMatrix[b] = { base: b, totalIndisp: 0, groups: {} };
+          baseGroupMatrix[b].totalIndisp++;
+          baseGroupMatrix[b].groups[g] = (baseGroupMatrix[b].groups[g] || 0) + 1;
+        });
+
+        const baseComparisonRows = Object.values(baseGroupMatrix).sort((a, b) => b.totalIndisp - a.totalIndisp);
+        return { totalIndisp, ranking, topGroupsNames, baseComparisonRows };
+      },
+
+      computeUnavailabilityBreakdown(state, { filterBase = '', filterLocadora = '', filterStatus = '', searchPlaca = '', entryFrom = '', entryTo = '', sortDaysAsc = false } = {}) {
+        const refDate = state.refDate;
+        const qPlaca = Utils.normalizePlate(searchPlaca);
+
+        const buckets = { corretiva: [], preventiva: [], preditiva: [], sinistros: [], naoIdentificado: [] };
+        const seenPlates = new Set();
+
+        const buildItem = (v, openOSList) => {
+          const primaryOS = this.getPrimaryResponsibleOS(openOSList, refDate);
+          const hasSinistro = v?.estadoOperacional === 'SINISTRO' || openOSList.some(o => this.isOSSinistro(o));
+          const maintCat = hasSinistro ? 'Sinistro' : (primaryOS ? this.getOSMaintCategory(primaryOS) : 'Tipo não identificado');
+          const grupoServico = primaryOS ? this.getOSServiceGroup(primaryOS) : 'Não classificado';
+          const entrada = primaryOS?.entrada || null;
+          const diasParado = primaryOS ? this.getDiasOficina(primaryOS, refDate) : (v?.maxDiasAberto > 0 ? v.maxDiasAberto : null);
+          const previsaoSaida = primaryOS?.previsaoSaida || null;
+          const isOverdue = !!(previsaoSaida && previsaoSaida < refDate);
+          const locadora = typeof SlaEngine !== 'undefined' ? SlaEngine.identifyLocadora(v, primaryOS) : (v?.proprietario || 'Locadora não identificada');
+
+          let slaSituacao = 'Sem SLA';
+          if (typeof SlaEngine !== 'undefined' && entrada) {
+            const slaD = SlaEngine.getSlaDaysForType(maintCat);
+            const m = SlaEngine.computeMetricsForItem({ entradaISO: entrada, saidaISO: null, slaDias: slaD, referenceDateISO: refDate });
+            slaSituacao = m.slaStatus;
+          }
+
+          return {
+            placa: v ? v.placa : primaryOS.placa,
+            modelo: v?.modelo || primaryOS?.modelo || '—',
+            base: v?.unidadeOperacional || primaryOS?.unidadeOperacional || 'Sem Base',
+            locadora,
+            tipo: maintCat,
+            grupoServico,
+            problema: primaryOS?.problema || (v?.disponibilidade ? `Status na base: ${v.disponibilidade}` : 'Sem descrição registrada'),
+            oficina: primaryOS?.oficina || '—',
+            entrada,
+            diasParado,
+            previsaoSaida,
+            isOverdue,
+            slaSituacao,
+            statusOS: primaryOS?.status || (v?.disponibilidade || 'Sem OS vinculada'),
+            osNum: primaryOS?.os || '—',
+            totalOSPlaca: openOSList.length
+          };
+        };
+
+        const pushToBucket = (item) => {
+          if (filterBase && item.base !== filterBase) return;
+          if (filterLocadora && item.locadora !== filterLocadora) return;
+          if (filterStatus && item.slaSituacao !== filterStatus && item.statusOS !== filterStatus) return;
+          if (qPlaca && !item.placa.includes(qPlaca)) return;
+          if (entryFrom && (!item.entrada || item.entrada < entryFrom)) return;
+          if (entryTo && (!item.entrada || item.entrada > entryTo)) return;
+
+          if (item.tipo === 'Sinistro') buckets.sinistros.push(item);
+          else if (item.tipo === 'Corretiva') buckets.corretiva.push(item);
+          else if (item.tipo === 'Preventiva') buckets.preventiva.push(item);
+          else if (item.tipo === 'Preditiva') buckets.preditiva.push(item);
+          else buckets.naoIdentificado.push(item);
+        };
+
+        state.allEnriched.forEach(v => {
+          if (v.isDisponivel) return;
+          seenPlates.add(v.placa);
+          pushToBucket(buildItem(v, v.openOS));
+        });
+
+        const orphanByPlate = {};
+        state.osSourceDate.forEach(o => {
+          if (!this.isOSOpen(o) || !o.placa || seenPlates.has(o.placa)) return;
+          if (!orphanByPlate[o.placa]) orphanByPlate[o.placa] = [];
+          orphanByPlate[o.placa].push(o);
+        });
+
+        Object.entries(orphanByPlate).forEach(([placa, osList]) => {
+          seenPlates.add(placa);
+          pushToBucket(buildItem(null, osList));
+        });
+
+        const sortFn = (a, b) => {
+          const da = a.diasParado ?? -1;
+          const db = b.diasParado ?? -1;
+          if (da !== db) return sortDaysAsc ? da - db : db - da;
+          return a.placa.localeCompare(b.placa);
+        };
+        Object.values(buckets).forEach(arr => arr.sort(sortFn));
+
+        const totalManutencao = buckets.corretiva.length + buckets.preventiva.length + buckets.preditiva.length + buckets.naoIdentificado.length;
+        const totalSinistros = buckets.sinistros.length;
+        const totalIndisponiveis = totalManutencao + totalSinistros;
+        const pctOf = (n) => totalIndisponiveis > 0 ? (n / totalIndisponiveis) * 100 : 0;
+
+        return {
+          buckets,
+          summary: {
+            totalManutencao, totalSinistros, totalIndisponiveis, placasDistintas: totalIndisponiveis,
+            pctCorretiva: pctOf(buckets.corretiva.length),
+            pctPreventiva: pctOf(buckets.preventiva.length),
+            pctPreditiva: pctOf(buckets.preditiva.length),
+            pctSinistros: pctOf(buckets.sinistros.length),
+            pctNaoIdentificado: pctOf(buckets.naoIdentificado.length)
+          }
+        };
       }
     };
 
@@ -2028,6 +2875,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
               oficina: String(getCol(row, ['oficina'], 7) || '').trim(),
               embarcador: String(getCol(row, ['embarcador'], 8) || '').trim(),
               unidadeOperacional: String(getCol(row, ['unidadeoperacional'], 9) || '').trim() || 'Sem Base',
+              grupoServico: String(getCol(row, ['grupodeservico', 'grupo', 'categoriadeservico', 'sistema']) || '').trim(),
               problema: String(getCol(row, ['problema'], 10) || '').trim(),
               entrada: ent?.iso || null,
               previsaoSaida: prev?.iso || null,
@@ -2324,6 +3172,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         };
         await repo.addMany('imports', [importRecord]);
 
+        await SlaEngine.syncFromFleetAndMaintenance({ originFile: fileName, silent: true, skipReload: true });
         await App.reloadFromDB();
         if (!silent) this.showSummaryModal(fileName, summary);
 
@@ -5273,6 +6122,16 @@ CREATE TABLE IF NOT EXISTS financial_payments (
                 <div><label class="block text-[#6B7280] font-semibold mb-1">Status Manutenção</label><input name="statusManutencao" type="text" value="${Utils.escapeHTML(s.statusManutencao)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
                 <div><label class="block text-[#6B7280] font-semibold mb-1">Status Sinistro</label><input name="statusSinistro" type="text" value="${Utils.escapeHTML(s.statusSinistro)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
               </div>
+              <div class="pt-3 border-t border-[#DCE5E2]">
+                <div class="font-bold text-[#043927] mb-2">Parâmetros Oficiais do Farol de SLA por Locadora (Dias Corridos)</div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div><label class="block text-[#6B7280] font-semibold mb-1">Preventiva (dias)</label><input name="slaPreventivaDias" type="number" min="0" step="0.5" value="${s.slaPreventivaDias ?? 1}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
+                  <div><label class="block text-[#6B7280] font-semibold mb-1">Corretiva (dias)</label><input name="slaCorretivaDias" type="number" min="0" step="0.5" value="${s.slaCorretivaDias ?? 3}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
+                  <div><label class="block text-[#6B7280] font-semibold mb-1">Preditiva (dias)</label><input name="slaPreditivaDias" type="number" min="0" step="0.5" placeholder="Configurável" value="${s.slaPreditivaDias !== null && s.slaPreditivaDias !== undefined ? s.slaPreditivaDias : ''}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
+                  <div><label class="block text-[#6B7280] font-semibold mb-1">Sinistro (dias)</label><input name="slaSinistroDias" type="number" min="0" step="0.5" value="${s.slaSinistroDias ?? 15}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
+                  <div><label class="block text-[#6B7280] font-semibold mb-1">Aviso Prévio (horas)</label><input name="slaAvisoHoras" type="number" min="1" value="${s.slaAvisoHoras ?? 24}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" /></div>
+                </div>
+              </div>
               <button type="submit" class="px-5 py-2.5 bg-[#043927] hover:bg-[#065F46] text-white font-semibold rounded-lg transition">Salvar Configurações</button>
             </form>
 
@@ -5336,6 +6195,1128 @@ CREATE TABLE IF NOT EXISTS financial_payments (
     /* =========================================================================
      * 10. ROTEADOR E CONTROLADOR PRINCIPAL
      * ========================================================================= */
+    /* =========================================================================
+     * 8.5 MOTOR DO FAROL DE SLA DE MANUTENÇÃO POR LOCADORA, RESERVA E GLOSA
+     * ========================================================================= */
+    const RESERVATION_REQUEST_STATUSES = [
+      'Não solicitado',
+      'Solicitação enviada',
+      'Aguardando retorno',
+      'Reserva aprovada',
+      'Reserva disponibilizada',
+      'Reserva recusada',
+      'Solicitação cancelada'
+    ];
+
+    const RESERVATION_FLEET_STATUSES = [
+      'Aguardando disponibilização',
+      'Reserva ativa / em uso',
+      'Devolvida',
+      'Cancelada'
+    ];
+
+    const GLOSA_STATUSES = [
+      'Elegível para análise',
+      'Em análise',
+      'Solicitação de glosa enviada',
+      'Glosa aceita',
+      'Glosa recusada',
+      'Glosa concluída'
+    ];
+
+    const SlaEngine = {
+      getSlaDaysForType(tipoOcorrencia, settings = AppState.settings) {
+        const t = Utils.normalizeStr(tipoOcorrencia);
+        if (t.includes('sinistro')) return Number(settings.slaSinistroDias ?? 15);
+        if (t.includes('preventiv') || t.includes('revisao')) return Number(settings.slaPreventivaDias ?? 1);
+        if (t.includes('preditiv')) {
+          return (settings.slaPreditivaDias !== null && settings.slaPreditivaDias !== undefined && settings.slaPreditivaDias !== '')
+            ? Number(settings.slaPreditivaDias)
+            : null;
+        }
+        if (t.includes('corretiv')) return Number(settings.slaCorretivaDias ?? 3);
+        return Number(settings.slaPadraoDias ?? settings.slaCorretivaDias ?? 3);
+      },
+
+      identifyLocadora(vehicle, os = null) {
+        const extra = vehicle?.extraFields || {};
+        const candidates = [
+          vehicle?.locadora,
+          extra['Locadora'], extra['LOCADORA'], extra['locadora'],
+          extra['Empresa Locadora'], extra['Locadora Responsável'], extra['Locadora Responsavel'],
+          vehicle?.proprietario,
+          os?.locadora
+        ];
+        for (const c of candidates) {
+          if (c !== null && c !== undefined) {
+            const s = String(c).trim();
+            if (s && !['-', 'n/a', 'nao informado', 'não informado'].includes(Utils.normalizeStr(s))) {
+              return s;
+            }
+          }
+        }
+        return 'Locadora não identificada';
+      },
+
+      canOperateSlaActions() {
+        const role = Utils.normalizeStr(AppState.slaUI?.operatorRole || 'coordenador');
+        const allowed = String(AppState.settings?.slaAuthorizedRoles || 'admin, coordenador, gestor, analista')
+          .split(',')
+          .map(x => Utils.normalizeStr(x))
+          .filter(Boolean);
+        return allowed.length === 0 || allowed.includes(role);
+      },
+
+      computeMetricsForItem({ entradaISO, saidaISO, slaDias, referenceDateISO, reservation, glosa }) {
+        const dStart = Utils.toValidDateObj(entradaISO);
+        const startMs = dStart ? new Date(dStart.getFullYear(), dStart.getMonth(), dStart.getDate(), 0, 0, 0, 0).getTime() : Date.now();
+        const hasConfiguredSla = slaDias !== null && slaDias !== undefined && !isNaN(Number(slaDias));
+        const slaDaysNum = hasConfiguredSla ? Number(slaDias) : null;
+        const slaMs = hasConfiguredSla ? slaDaysNum * 86400000 : null;
+        const dueMs = hasConfiguredSla ? startMs + slaMs : null;
+
+        let vencimentoISO = '';
+        if (dueMs !== null) {
+          const dueDateObj = new Date(dueMs);
+          vencimentoISO = `${dueDateObj.getFullYear()}-${String(dueDateObj.getMonth() + 1).padStart(2, '0')}-${String(dueDateObj.getDate()).padStart(2, '0')}`;
+        }
+
+        const isClosed = !!saidaISO;
+        let endMs;
+        if (isClosed) {
+          const dEnd = Utils.toValidDateObj(saidaISO);
+          endMs = dEnd ? new Date(dEnd.getFullYear(), dEnd.getMonth(), dEnd.getDate(), 18, 0, 0, 0).getTime() : (dueMs || Date.now());
+        } else {
+          const refObj = Utils.toValidDateObj(referenceDateISO || Analytics.getLatestRefDate());
+          const now = new Date();
+          endMs = refObj
+            ? new Date(refObj.getFullYear(), refObj.getMonth(), refObj.getDate(), now.getHours(), now.getMinutes(), 0, 0).getTime()
+            : now.getTime();
+        }
+
+        const elapsedMs = Math.max(0, endMs - startMs);
+        const elapsedDays = Number((elapsedMs / 86400000).toFixed(1));
+        const remainingMs = dueMs !== null ? (dueMs - endMs) : null;
+        const remainingHours = remainingMs !== null ? Number((remainingMs / 3600000).toFixed(1)) : null;
+        const remainingDays = remainingMs !== null ? Number((remainingMs / 86400000).toFixed(1)) : null;
+        const overdueMs = (dueMs !== null) ? Math.max(0, endMs - dueMs) : 0;
+        const diasAtraso = overdueMs > 0 ? Math.max(1, Math.ceil(overdueMs / 86400000)) : 0;
+
+        const avisoHoras = Number(AppState.settings?.slaAvisoHoras ?? 24);
+        const isOverdue = dueMs !== null && overdueMs > 0;
+        const isNearDue = dueMs !== null && !isOverdue && remainingHours <= avisoHoras;
+
+        let slaStatus = !hasConfiguredSla ? 'Prazo não configurado' : 'Dentro do SLA';
+        if (isOverdue) slaStatus = 'SLA vencido';
+        else if (isNearDue) slaStatus = 'Próximo do vencimento';
+
+        const resStatus = reservation?.status_solicitacao || 'Não solicitado';
+        const resFleetStatus = reservation?.status_reserva || '';
+        const hasReservation = !!(
+          (reservation?.placa_reserva && String(reservation.placa_reserva).trim()) ||
+          reservation?.data_disponibilizacao ||
+          resStatus === 'Reserva disponibilizada' ||
+          resFleetStatus === 'Reserva ativa / em uso'
+        );
+        const isAwaitingReservation = !hasReservation && ['Solicitação enviada', 'Aguardando retorno', 'Reserva aprovada'].includes(resStatus);
+
+        const glosaStatus = glosa?.status_glosa || '';
+        const hasGlosaRequested = !!(glosaStatus && glosaStatus !== 'Elegível para análise');
+        const isEligibleForGlosa = isOverdue && !hasReservation;
+
+        let farol = 'VERDE';
+        let farolLabel = !hasConfiguredSla ? 'Prazo não configurado' : 'Dentro do SLA';
+        if (hasReservation) {
+          farol = 'AZUL';
+          farolLabel = 'Reserva disponibilizada';
+        } else if (isEligibleForGlosa) {
+          farol = 'ROXO';
+          farolLabel = 'Elegível para glosa';
+        } else if (isOverdue) {
+          farol = 'VERMELHO';
+          farolLabel = 'SLA vencido';
+        } else if (isNearDue) {
+          farol = 'AMARELO';
+          farolLabel = 'Próximo do vencimento';
+        }
+
+        const cumpridoNoPrazo = (isClosed && dueMs !== null) ? (endMs <= dueMs) : null;
+
+        return {
+          startMs, dueMs, vencimentoISO, isClosed, elapsedDays,
+          remainingHours, remainingDays, diasAtraso, isOverdue, isNearDue,
+          slaStatus, hasReservation, isAwaitingReservation, resStatus,
+          resFleetStatus, glosaStatus, hasGlosaRequested, isEligibleForGlosa,
+          farol, farolLabel, cumpridoNoPrazo
+        };
+      },
+
+      buildReservationAlertMessage(row) {
+        const dtNow = new Date().toLocaleString('pt-BR');
+        return [
+          'ALERTA DE SLA VENCIDO',
+          `O veículo ${row.placa}, vinculado à locadora ${row.locadora} e à base ${row.base}, ultrapassou o prazo de SLA de ${row.tipoOcorrencia}.`,
+          `Entrada na manutenção: ${Utils.formatDateBR(row.entradaISO)}`,
+          `Vencimento do SLA: ${Utils.formatDateBR(row.vencimentoISO)}`,
+          `Tempo em atraso: ${row.diasAtraso} dia(s)`,
+          `Oficina responsável: ${row.oficina || 'Não informada'} • Status atual: ${row.statusOS || 'Em andamento'}`,
+          `Veículo reserva: ${row.hasReservation ? (row.reservation?.placa_reserva || 'Disponibilizado') : 'Não disponibilizado'}`,
+          `Alerta gerado em: ${dtNow}`,
+          'Solicitamos a disponibilização de um veículo reserva para atendimento da operação.',
+          'Favor informar a previsão de disponibilização.'
+        ].join('\n');
+      },
+
+      buildGlosaAlertMessage(row) {
+        return [
+          'ALERTA DE ELEGIBILIDADE PARA GLOSA',
+          `O veículo ${row.placa} (${row.locadora} • Base ${row.base}) ultrapassou o SLA de ${row.tipoOcorrencia} (vencimento em ${Utils.formatDateBR(row.vencimentoISO)}, ${row.diasAtraso} dia(s) em atraso) sem veículo reserva disponibilizado.`,
+          `Solicitação de reserva: ${row.resStatus}${row.reservation?.protocolo ? ` (Protocolo: ${row.reservation.protocolo})` : ''}.`,
+          `Status da glosa: ${row.glosaStatus || 'Elegível para análise'}.`,
+          'Sujeito à validação das regras contratuais vigentes antes da aplicação na fatura.'
+        ].join('\n');
+      },
+
+      async syncFromFleetAndMaintenance({ originFile = 'Sistema', silent = true, skipReload = false } = {}) {
+        const vehMap = {};
+        AppState.vehicles.forEach(v => { vehMap[v.placa] = v; });
+
+        const existingOccs = await repo.getAll('slaOccurrences');
+        const occMap = {};
+        existingOccs.forEach(o => { occMap[o.id] = o; });
+
+        const existingAlerts = await repo.getAll('slaAlertsLog');
+        const alertMap = {};
+        existingAlerts.forEach(a => { alertMap[a.id] = a; });
+
+        const nowISO = new Date().toISOString();
+        const latestRefDate = Analytics.getLatestRefDate();
+        const updatedOccs = [];
+        const newAuditLogs = [];
+        const newOrUpdatedAlerts = [];
+
+        AppState.maintenance.forEach(os => {
+          if (!os.os && !os.placa) return;
+          const occId = `SLA_${Utils.normalizeOS(os.os || `${os.placa}_${os.entrada || latestRefDate}`)}`;
+          const veh = vehMap[os.placa] || null;
+          const locadora = this.identifyLocadora(veh, os);
+          const base = os.unidadeOperacional || veh?.unidadeOperacional || 'Sem Base';
+          const isSin = Analytics.isOSSinistro(os);
+          const tipoOcorrencia = isSin ? 'Sinistro' : (Analytics.getOSMaintCategory(os) === 'Tipo não identificado' ? (os.tipo || 'Tipo não identificado') : Analytics.getOSMaintCategory(os));
+          const grupoServico = Analytics.getOSServiceGroup(os);
+          const slaDias = this.getSlaDaysForType(tipoOcorrencia);
+          const entradaISO = os.entrada || os.firstRefDate || os.lastRefDate || latestRefDate;
+          const saidaISO = os.saidaReal || null;
+          const isClosed = !Analytics.isOSOpen(os);
+
+          const prev = occMap[occId];
+          const firstSeenISO = prev?.firstSeenISO || os.firstRefDate || latestRefDate;
+          const lastSeenISO = os.lastRefDate || latestRefDate;
+
+          const metrics = this.computeMetricsForItem({
+            entradaISO, saidaISO, slaDias, referenceDateISO: lastSeenISO, reservation: null, glosa: null
+          });
+
+          const rec = {
+            id: occId, os: os.os || occId, placa: os.placa || '—', locadora, base,
+            tipoOcorrencia, grupoServico, problema: os.problema || '', oficina: os.oficina || '',
+            statusOS: os.status || '', entradaISO, saidaISO, slaDias,
+            vencimentoISO: metrics.vencimentoISO, isClosed, firstSeenISO, lastSeenISO,
+            lastSlaStatus: metrics.slaStatus, lastAlertStatus: prev?.lastAlertStatus || '', updatedAt: nowISO
+          };
+
+          if (!prev) {
+            newAuditLogs.push({
+              timestamp: nowISO, refDate: lastSeenISO, placa: rec.placa, os: rec.os, base: rec.base,
+              campo: 'SLA Ocorrência', valorAnterior: '—',
+              valorNovo: `${rec.tipoOcorrencia} • SLA ${rec.slaDias !== null ? rec.slaDias + 'd' : 'N/C'} (Venc: ${Utils.formatDateBR(rec.vencimentoISO)})`,
+              origem: originFile
+            });
+          } else {
+            if (prev.locadora !== rec.locadora) {
+              newAuditLogs.push({ timestamp: nowISO, refDate: lastSeenISO, placa: rec.placa, os: rec.os, base: rec.base, campo: 'SLA Locadora', valorAnterior: prev.locadora || '—', valorNovo: rec.locadora, origem: originFile });
+            }
+            if (!prev.isClosed && rec.isClosed) {
+              newAuditLogs.push({ timestamp: nowISO, refDate: rec.saidaISO || lastSeenISO, placa: rec.placa, os: rec.os, base: rec.base, campo: 'SLA Encerramento', valorAnterior: 'Aberto', valorNovo: `Liberado em ${Utils.formatDateBR(rec.saidaISO || lastSeenISO)}`, origem: originFile });
+            }
+            if (prev.lastSlaStatus !== rec.lastSlaStatus && !rec.isClosed) {
+              newAuditLogs.push({ timestamp: nowISO, refDate: lastSeenISO, placa: rec.placa, os: rec.os, base: rec.base, campo: 'Status SLA', valorAnterior: prev.lastSlaStatus || '—', valorNovo: rec.lastSlaStatus, origem: originFile });
+            }
+          }
+
+          if (!rec.isClosed && metrics.isOverdue) {
+            const resAlertId = `ALT_RES_${rec.id}`;
+            const prevAlertState = prev?.lastAlertStatus || '';
+            const nextAlertState = `VENCIDO_${metrics.diasAtraso}`;
+            if (!alertMap[resAlertId] || (prevAlertState !== nextAlertState && !alertMap[resAlertId].id)) {
+              const msg = this.buildReservationAlertMessage({ ...rec, diasAtraso: metrics.diasAtraso, hasReservation: false, reservation: null, resStatus: 'Não solicitado' });
+              newOrUpdatedAlerts.push({
+                id: resAlertId, occurrence_id: rec.id, placa: rec.placa, locadora: rec.locadora,
+                base: rec.base, tipo_ocorrencia: rec.tipoOcorrencia, categoria_alerta: 'SOLICITACAO_RESERVA',
+                titulo: `SLA Vencido (${metrics.diasAtraso}d) — Solicitar Reserva`, mensagem: msg,
+                dias_atraso: metrics.diasAtraso, status_alerta: 'Pendente', created_at: nowISO, resolved_at: null
+              });
+              if (!alertMap[resAlertId]) {
+                newAuditLogs.push({ timestamp: nowISO, refDate: lastSeenISO, placa: rec.placa, os: rec.os, base: rec.base, campo: 'Alerta SLA Vencido', valorAnterior: '—', valorNovo: `Gerado alerta de reserva (${metrics.diasAtraso}d atraso)`, origem: originFile });
+              }
+            }
+            rec.lastAlertStatus = nextAlertState;
+          }
+
+          updatedOccs.push(rec);
+        });
+
+        const platesWithOS = new Set(updatedOccs.map(o => o.placa));
+        AppState.vehicles.forEach(v => {
+          if (v.ativoNaBase === false || platesWithOS.has(v.placa)) return;
+          const dispNorm = Utils.normalizeStr(v.disponibilidade || v.status);
+          const isIndispBase = dispNorm.includes('indisponivel') || dispNorm.includes('parado') || dispNorm.includes('sinistro') || dispNorm.includes('manutencao');
+          if (!isIndispBase) return;
+
+          const occId = `SLA_BASE_${v.placa}`;
+          const locadora = this.identifyLocadora(v, null);
+          const base = v.unidadeOperacional || 'Sem Base';
+          const isSin = dispNorm.includes('sinistro');
+          const tipoOcorrencia = isSin ? 'Sinistro' : 'Tipo não identificado';
+          const slaDias = this.getSlaDaysForType(tipoOcorrencia);
+          const entradaISO = v.dataInicioOperacao || v.dataAquisicao || latestRefDate;
+          const prev = occMap[occId];
+
+          const metrics = this.computeMetricsForItem({
+            entradaISO, saidaISO: null, slaDias, referenceDateISO: latestRefDate, reservation: null, glosa: null
+          });
+
+          updatedOccs.push({
+            id: occId, os: 'Sem OS', placa: v.placa, locadora, base, tipoOcorrencia,
+            grupoServico: 'Não classificado', problema: v.disponibilidade || v.status || 'Indisponível na base',
+            oficina: '—', statusOS: v.disponibilidade || v.status || 'Indisponível',
+            entradaISO, saidaISO: null, slaDias, vencimentoISO: metrics.vencimentoISO,
+            isClosed: false, firstSeenISO: prev?.firstSeenISO || latestRefDate, lastSeenISO: latestRefDate,
+            lastSlaStatus: metrics.slaStatus, lastAlertStatus: prev?.lastAlertStatus || '', updatedAt: nowISO
+          });
+        });
+
+        if (updatedOccs.length > 0) await repo.bulkPut('slaOccurrences', updatedOccs);
+        if (newOrUpdatedAlerts.length > 0) await repo.bulkPut('slaAlertsLog', newOrUpdatedAlerts);
+        if (newAuditLogs.length > 0) await repo.addMany('auditLogs', newAuditLogs);
+
+        if (updatedOccs.length > 0 || newOrUpdatedAlerts.length > 0) {
+          CloudSync.syncSlaDataToCloud({ occurrences: updatedOccs, alerts: newOrUpdatedAlerts }).catch(() => {});
+        }
+
+        if (!skipReload) await App.reloadFromDB({ silent });
+      },
+
+      evaluateAll(state) {
+        const refDate = state?.refDate || Analytics.getLatestRefDate();
+        const resMap = {};
+        (AppState.slaReservations || []).forEach(r => { resMap[r.occurrence_id] = r; });
+        const glosaMap = {};
+        (AppState.slaGlosas || []).forEach(g => { glosaMap[g.occurrence_id] = g; });
+
+        const rows = (AppState.slaOccurrences || []).map(occ => {
+          const reservation = resMap[occ.id] || null;
+          const glosa = glosaMap[occ.id] || null;
+          const slaDias = this.getSlaDaysForType(occ.tipoOcorrencia);
+          const metrics = this.computeMetricsForItem({
+            entradaISO: occ.entradaISO, saidaISO: occ.saidaISO, slaDias,
+            referenceDateISO: refDate, reservation, glosa
+          });
+
+          return {
+            ...occ, slaDias, ...metrics, reservation, glosa,
+            alertMessage: metrics.isOverdue ? this.buildReservationAlertMessage({ ...occ, slaDias, ...metrics, reservation }) : '',
+            glosaAlertMessage: metrics.isEligibleForGlosa ? this.buildGlosaAlertMessage({ ...occ, slaDias, ...metrics, reservation, glosa }) : ''
+          };
+        });
+
+        const openRows = rows.filter(r => !r.isClosed);
+        const closedRows = rows.filter(r => r.isClosed);
+        const closedWithinSla = closedRows.filter(r => r.cumpridoNoPrazo === true).length;
+        const pctCumprimentoGeral = closedRows.length > 0 ? (closedWithinSla / closedRows.length) * 100 : null;
+
+        const locMap = {};
+        const ensureLoc = (locName) => {
+          if (!locMap[locName]) {
+            locMap[locName] = {
+              locadora: locName, totalVeiculosSet: new Set(),
+              preventiva: 0, corretiva: 0, preditiva: 0, sinistro: 0,
+              dentroSla: 0, proximoVenc: 0, slaVencido: 0,
+              aguardandoReserva: 0, elegivelGlosa: 0, glosaSolicitada: 0,
+              closedTotal: 0, closedCumprido: 0, pctCumprimento: null
+            };
+          }
+          return locMap[locName];
+        };
+
+        AppState.vehicles.filter(v => v.ativoNaBase !== false).forEach(v => {
+          ensureLoc(this.identifyLocadora(v, null)).totalVeiculosSet.add(v.placa);
+        });
+
+        rows.forEach(r => {
+          const entry = ensureLoc(r.locadora || 'Locadora não identificada');
+          if (r.placa && r.placa !== '—') entry.totalVeiculosSet.add(r.placa);
+
+          if (!r.isClosed) {
+            const tNorm = Utils.normalizeStr(r.tipoOcorrencia);
+            if (tNorm.includes('sinistro')) entry.sinistro++;
+            else if (tNorm.includes('preventiv')) entry.preventiva++;
+            else if (tNorm.includes('preditiv')) entry.preditiva++;
+            else entry.corretiva++;
+
+            if (r.farol === 'VERDE') entry.dentroSla++;
+            if (r.farol === 'AMARELO') entry.proximoVenc++;
+            if (r.isOverdue) entry.slaVencido++;
+            if (r.isAwaitingReservation) entry.aguardandoReserva++;
+            if (r.isEligibleForGlosa) entry.elegivelGlosa++;
+            if (r.hasGlosaRequested) entry.glosaSolicitada++;
+          } else {
+            entry.closedTotal++;
+            if (r.cumpridoNoPrazo === true) entry.closedCumprido++;
+          }
+        });
+
+        const locadoras = Object.values(locMap).map(l => ({
+          ...l,
+          totalVeiculos: l.totalVeiculosSet.size,
+          pctCumprimento: l.closedTotal > 0 ? (l.closedCumprido / l.closedTotal) * 100 : null
+        }));
+
+        const rankingVencidas = [...locadoras].sort((a, b) => b.slaVencido - a.slaVencido || b.elegivelGlosa - a.elegivelGlosa);
+        const rankingCumprimento = [...locadoras].filter(l => l.pctCumprimento !== null).sort((a, b) => b.pctCumprimento - a.pctCumprimento);
+
+        return {
+          rows, openRows, closedRows, locadoras, rankingVencidas, rankingCumprimento,
+          totals: {
+            emManutencao: openRows.length,
+            dentroSla: openRows.filter(r => r.farol === 'VERDE').length,
+            proximoVencimento: openRows.filter(r => r.farol === 'AMARELO').length,
+            slaVencido: openRows.filter(r => r.isOverdue).length,
+            aguardandoReserva: openRows.filter(r => r.isAwaitingReservation).length,
+            elegivelGlosa: openRows.filter(r => r.isEligibleForGlosa).length,
+            pctCumprimentoGeral
+          }
+        };
+      },
+
+      async openReservationModal(occurrenceId) {
+        if (!this.canOperateSlaActions()) {
+          return UI.toast('Acesso restrito: seu perfil atual não possui permissão para registrar solicitações de reserva.', 'error');
+        }
+        const occ = AppState.slaOccurrences.find(o => o.id === occurrenceId);
+        if (!occ) return;
+        const existing = AppState.slaReservations.find(r => r.occurrence_id === occurrenceId) || {};
+        const nowStr = new Date().toISOString().slice(0, 16);
+
+        const body = `
+          <form id="slaResForm" onsubmit="SlaEngine.saveReservation(event, '${Utils.escapeHTML(occurrenceId)}')" class="space-y-3 text-xs">
+            <div class="p-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] flex flex-wrap justify-between gap-2">
+              <div><strong>Placa:</strong> ${Utils.escapeHTML(occ.placa)} • <strong>Locadora:</strong> ${Utils.escapeHTML(occ.locadora)}</div>
+              <div><strong>Base:</strong> ${Utils.escapeHTML(occ.base)} • <strong>Tipo:</strong> ${Utils.escapeHTML(occ.tipoOcorrencia)}</div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Status da Solicitação</label>
+                <select name="status_solicitacao" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  ${RESERVATION_REQUEST_STATUSES.map(st => `<option value="${st}" ${(existing.status_solicitacao || 'Solicitação enviada') === st ? 'selected' : ''}>${st}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Data e Hora da Solicitação</label>
+                <input name="data_solicitacao" type="datetime-local" value="${Utils.escapeHTML(existing.data_solicitacao || nowStr)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Responsável pela Solicitação</label>
+                <input name="responsavel" type="text" value="${Utils.escapeHTML(existing.responsavel || AppState.currentUser?.email || '')}" placeholder="Nome ou e-mail do responsável" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Protocolo / Nº de Atendimento</label>
+                <input name="protocolo" type="text" value="${Utils.escapeHTML(existing.protocolo || '')}" placeholder="Ex: PROT-2026-001" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Previsão de Disponibilização</label>
+                <input name="previsao_disponibilizacao" type="date" value="${Utils.escapeHTML(existing.previsao_disponibilizacao || '')}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Status do Veículo Reserva</label>
+                <select name="status_reserva" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  <option value="">— Selecione —</option>
+                  ${RESERVATION_FLEET_STATUSES.map(st => `<option value="${st}" ${existing.status_reserva === st ? 'selected' : ''}>${st}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Placa do Veículo Reserva (quando disponibilizado)</label>
+                <input name="placa_reserva" type="text" value="${Utils.escapeHTML(existing.placa_reserva || '')}" placeholder="Ex: RES9A01" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Data de Disponibilização da Reserva</label>
+                <input name="data_disponibilizacao" type="date" value="${Utils.escapeHTML(existing.data_disponibilizacao || '')}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Data de Devolução da Reserva</label>
+                <input name="data_devolucao" type="date" value="${Utils.escapeHTML(existing.data_devolucao || '')}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              </div>
+            </div>
+            <div>
+              <label class="block font-semibold text-[#0F241D] mb-1">Observações / Retorno da Locadora</label>
+              <textarea name="observacoes" rows="2" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">${Utils.escapeHTML(existing.observacoes || '')}</textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="UI.closeModal()" class="px-4 py-2 rounded-lg bg-slate-200 text-slate-700 font-semibold">Cancelar</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white font-semibold cursor-pointer">Salvar Solicitação / Reserva</button>
+            </div>
+          </form>
+        `;
+        UI.openModal(`Solicitação & Controle de Reserva — ${occ.placa}`, `Locadora: ${occ.locadora}`, body, '<span></span>');
+      },
+
+      async saveReservation(e, occurrenceId) {
+        e.preventDefault();
+        const occ = AppState.slaOccurrences.find(o => o.id === occurrenceId);
+        if (!occ) return;
+        const fd = new FormData(e.target);
+
+        const placaReserva = Utils.normalizePlate(fd.get('placa_reserva'));
+        const dataDisp = String(fd.get('data_disponibilizacao') || '').trim();
+        let statusSol = String(fd.get('status_solicitacao') || 'Solicitação enviada');
+        let statusRes = String(fd.get('status_reserva') || '');
+
+        if ((placaReserva || dataDisp) && statusSol !== 'Solicitação cancelada' && statusSol !== 'Reserva recusada') {
+          statusSol = 'Reserva disponibilizada';
+          if (!statusRes) statusRes = 'Reserva ativa / em uso';
+        }
+
+        const record = {
+          occurrence_id: occurrenceId, placa: occ.placa, locadora: occ.locadora, base: occ.base,
+          tipo_ocorrencia: occ.tipoOcorrencia, status_solicitacao: statusSol,
+          data_solicitacao: String(fd.get('data_solicitacao') || ''), responsavel: String(fd.get('responsavel') || '').trim(),
+          protocolo: String(fd.get('protocolo') || '').trim(), previsao_disponibilizacao: String(fd.get('previsao_disponibilizacao') || ''),
+          placa_reserva: placaReserva, data_disponibilizacao: dataDisp,
+          data_devolucao: String(fd.get('data_devolucao') || ''), status_reserva: statusRes,
+          observacoes: String(fd.get('observacoes') || '').trim()
+        };
+
+        await repo.put('slaReservations', record);
+        const nowISO = new Date().toISOString();
+        await repo.addMany('auditLogs', [{
+          timestamp: nowISO, refDate: Analytics.getLatestRefDate(), placa: occ.placa, os: occ.os || '—',
+          base: occ.base, campo: 'Reserva Locadora', valorAnterior: '—',
+          valorNovo: `${statusSol}${placaReserva ? ` (Placa Res: ${placaReserva})` : ''}`,
+          origem: record.responsavel || 'Painel SLA'
+        }]);
+
+        if (statusSol === 'Reserva disponibilizada') {
+          const alertId = `ALT_RES_${occurrenceId}`;
+          const existingAlert = (await repo.getAll('slaAlertsLog')).find(a => a.id === alertId);
+          if (existingAlert) {
+            await repo.put('slaAlertsLog', { ...existingAlert, status_alerta: 'Encerrado (Reserva Disponibilizada)', resolved_at: nowISO });
+          }
+        }
+
+        await CloudSync.syncSlaDataToCloud({ reservations: [record] });
+        await App.reloadFromDB({ skipRender: true });
+        UI.closeModal();
+        UI.toast('Registro de reserva salvo com sucesso!', 'success');
+        App.renderCurrentPage();
+      },
+
+      async openGlosaModal(occurrenceId) {
+        if (!this.canOperateSlaActions()) {
+          return UI.toast('Acesso restrito: seu perfil atual não possui permissão para registrar solicitações de glosa.', 'error');
+        }
+        const occ = AppState.slaOccurrences.find(o => o.id === occurrenceId);
+        if (!occ) return;
+        const res = AppState.slaReservations.find(r => r.occurrence_id === occurrenceId) || {};
+        const existing = AppState.slaGlosas.find(g => g.occurrence_id === occurrenceId) || {};
+        const metrics = this.computeMetricsForItem({
+          entradaISO: occ.entradaISO, saidaISO: occ.saidaISO,
+          slaDias: this.getSlaDaysForType(occ.tipoOcorrencia),
+          referenceDateISO: Analytics.getLatestRefDate(), reservation: res, glosa: existing
+        });
+
+        const periodoDefault = `${Utils.formatDateBR(occ.entradaISO)} a ${occ.saidaISO ? Utils.formatDateBR(occ.saidaISO) : 'Em aberto'}`;
+
+        const body = `
+          <form id="slaGlosaForm" onsubmit="SlaEngine.saveGlosa(event, '${Utils.escapeHTML(occurrenceId)}')" class="space-y-3 text-xs">
+            <div class="p-3 rounded-lg bg-purple-50 border border-purple-200 text-purple-950 text-[11px]">
+              <strong>Atenção Contratual:</strong> A elegibilidade indica possibilidade de análise e solicitação de glosa na fatura. Não aplique valores sem validação das regras contratuais vigentes.
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Locadora</label><input name="locadora" type="text" value="${Utils.escapeHTML(existing.locadora || occ.locadora)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Placa do Veículo</label><input name="placa" type="text" readonly value="${Utils.escapeHTML(occ.placa)}" class="w-full px-3 py-2 rounded-lg bg-slate-100 border border-[#DCE5E2] font-bold" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Base Operacional</label><input name="base" type="text" value="${Utils.escapeHTML(existing.base || occ.base)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Tipo de Ocorrência</label><input name="tipo_ocorrencia" type="text" value="${Utils.escapeHTML(existing.tipo_ocorrencia || occ.tipoOcorrencia)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Período de Indisponibilidade</label><input name="periodo_indisponibilidade" type="text" value="${Utils.escapeHTML(existing.periodo_indisponibilidade || periodoDefault)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Vencimento do SLA / Dias em Atraso</label><input name="vencimento_sla" type="text" value="${Utils.escapeHTML(existing.vencimento_sla || `${Utils.formatDateBR(metrics.vencimentoISO)} (${metrics.diasAtraso}d atraso)`)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Data Solicitação Reserva / Protocolo</label><input name="protocolo_reserva" type="text" value="${Utils.escapeHTML(existing.protocolo_reserva || `${res.data_solicitacao || '—'} • ${res.protocolo || 'Sem protocolo'}`)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Número da Fatura</label><input name="numero_fatura" type="text" value="${Utils.escapeHTML(existing.numero_fatura || '')}" placeholder="Ex: NF-45890" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div><label class="block font-semibold text-[#0F241D] mb-1">Valor da Glosa (R$, se definido em contrato)</label><input name="valor_glosa" type="text" value="${existing.valor_glosa !== undefined && existing.valor_glosa !== null ? String(existing.valor_glosa) : ''}" placeholder="0,00" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+              <div>
+                <label class="block font-semibold text-[#0F241D] mb-1">Status da Glosa</label>
+                <select name="status_glosa" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  ${GLOSA_STATUSES.map(st => `<option value="${st}" ${(existing.status_glosa || 'Elegível para análise') === st ? 'selected' : ''}>${st}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sm:col-span-2"><label class="block font-semibold text-[#0F241D] mb-1">Responsável pelo Registro</label><input name="responsavel" type="text" value="${Utils.escapeHTML(existing.responsavel || AppState.currentUser?.email || '')}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" /></div>
+            </div>
+            <div><label class="block font-semibold text-[#0F241D] mb-1">Evidências do Descumprimento</label><textarea name="evidencias" rows="2" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">${Utils.escapeHTML(existing.evidencias || '')}</textarea></div>
+            <div><label class="block font-semibold text-[#0F241D] mb-1">Observações</label><textarea name="observacoes" rows="2" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">${Utils.escapeHTML(existing.observacoes || '')}</textarea></div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="UI.closeModal()" class="px-4 py-2 rounded-lg bg-slate-200 text-slate-700 font-semibold">Cancelar</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-purple-800 hover:bg-purple-900 text-white font-semibold cursor-pointer">Salvar Registro de Glosa</button>
+            </div>
+          </form>
+        `;
+        UI.openModal(`Registrar Solicitação de Glosa — ${occ.placa}`, `Locadora: ${occ.locadora}`, body, '<span></span>');
+      },
+
+      async saveGlosa(e, occurrenceId) {
+        e.preventDefault();
+        const occ = AppState.slaOccurrences.find(o => o.id === occurrenceId);
+        if (!occ) return;
+        const fd = new FormData(e.target);
+        const valParsed = Utils.parseCurrencyBR(fd.get('valor_glosa'));
+
+        const record = {
+          occurrence_id: occurrenceId, placa: occ.placa,
+          locadora: String(fd.get('locadora') || occ.locadora).trim(),
+          base: String(fd.get('base') || occ.base).trim(),
+          tipo_ocorrencia: String(fd.get('tipo_ocorrencia') || occ.tipoOcorrencia).trim(),
+          periodo_indisponibilidade: String(fd.get('periodo_indisponibilidade') || '').trim(),
+          vencimento_sla: String(fd.get('vencimento_sla') || '').trim(),
+          dias_atraso: occ.diasAtraso || 0, data_solicitacao_reserva: '',
+          protocolo_reserva: String(fd.get('protocolo_reserva') || '').trim(),
+          evidencias: String(fd.get('evidencias') || '').trim(),
+          numero_fatura: String(fd.get('numero_fatura') || '').trim(),
+          valor_glosa: valParsed ?? 0,
+          responsavel: String(fd.get('responsavel') || '').trim(),
+          status_glosa: String(fd.get('status_glosa') || 'Elegível para análise'),
+          observacoes: String(fd.get('observacoes') || '').trim()
+        };
+
+        await repo.put('slaGlosas', record);
+        await repo.addMany('auditLogs', [{
+          timestamp: new Date().toISOString(), refDate: Analytics.getLatestRefDate(),
+          placa: occ.placa, os: occ.os || '—', base: record.base, campo: 'Glosa Locadora',
+          valorAnterior: '—', valorNovo: `${record.status_glosa}${record.numero_fatura ? ` (NF: ${record.numero_fatura})` : ''}`,
+          origem: record.responsavel || 'Painel SLA'
+        }]);
+
+        await CloudSync.syncSlaDataToCloud({ glosas: [record] });
+        await App.reloadFromDB({ skipRender: true });
+        UI.closeModal();
+        UI.toast('Registro de glosa salvo com sucesso!', 'success');
+        App.renderCurrentPage();
+      },
+
+      viewAlertMessageModal(occurrenceId, mode = 'reserva') {
+        const st = Analytics.computeFleetState();
+        const evalData = this.evaluateAll(st);
+        const row = evalData.rows.find(r => r.id === occurrenceId);
+        if (!row) return;
+        const text = mode === 'glosa' ? row.glosaAlertMessage : row.alertMessage;
+        const title = mode === 'glosa' ? `Alerta de Elegibilidade para Glosa — ${row.placa}` : `Alerta de SLA Vencido — ${row.placa}`;
+
+        const body = `
+          <div class="space-y-3 text-xs">
+            <pre id="slaAlertTextArea" class="p-4 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2] whitespace-pre-wrap font-sans text-slate-800 leading-relaxed">${Utils.escapeHTML(text)}</pre>
+            <div class="flex flex-wrap justify-end gap-2">
+              <button type="button" onclick="SlaEngine.copyAlertMessage()" class="px-3.5 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white font-semibold cursor-pointer">Copiar Mensagem</button>
+              <button type="button" onclick="UI.closeModal(); SlaEngine.openReservationModal('${Utils.escapeHTML(occurrenceId)}');" class="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer">Registrar Solicitação de Reserva</button>
+              <button type="button" onclick="UI.closeModal(); SlaEngine.openGlosaModal('${Utils.escapeHTML(occurrenceId)}');" class="px-3.5 py-2 rounded-lg bg-purple-800 hover:bg-purple-900 text-white font-semibold cursor-pointer">Registrar Solicitação de Glosa</button>
+            </div>
+          </div>
+        `;
+        UI.openModal(title, `Locadora: ${row.locadora} • Base: ${row.base}`, body);
+      },
+
+      copyAlertMessage() {
+        const pre = document.getElementById('slaAlertTextArea');
+        if (!pre) return;
+        const ta = document.createElement('textarea');
+        ta.value = pre.textContent;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        UI.toast('Mensagem de alerta copiada!', 'success');
+      },
+
+      exportSlaExcel(state) {
+        const evalData = this.evaluateAll(state);
+        if (evalData.rows.length === 0) return UI.toast('Sem dados de SLA para exportar.', 'error');
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(evalData.locadoras.map(l => ({
+          Locadora: l.locadora, Veiculos_Vinculados: l.totalVeiculos,
+          Preventiva: l.preventiva, Corretiva: l.corretiva, Preditiva: l.preditiva, Sinistro: l.sinistro,
+          Dentro_SLA: l.dentroSla, Proximo_Vencimento: l.proximoVenc, SLA_Vencido: l.slaVencido,
+          Aguardando_Reserva: l.aguardandoReserva, Elegivel_Glosa: l.elegivelGlosa, Glosa_Solicitada: l.glosaSolicitada,
+          Pct_Cumprimento_SLA: l.pctCumprimento !== null ? Number(l.pctCumprimento.toFixed(1)) : 'N/D'
+        }))), 'Farol_Locadoras');
+
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(evalData.rows.map(r => ({
+          Placa: r.placa, Locadora: r.locadora, Base: r.base, Tipo: r.tipoOcorrencia,
+          Entrada: Utils.formatDateBR(r.entradaISO), Vencimento_SLA: r.vencimentoISO ? Utils.formatDateBR(r.vencimentoISO) : 'Não configurado',
+          Dias_Atraso: r.diasAtraso,
+          Reserva: r.hasReservation ? (r.reservation?.placa_reserva || 'Disponibilizada') : r.resStatus,
+          Glosa: r.glosaStatus || (r.isEligibleForGlosa ? 'Elegível para análise' : 'Não aplicável'),
+          Farol: r.farolLabel
+        }))), 'Ocorrencias_SLA');
+
+        XLSX.writeFile(wb, `DeLUNA_Farol_SLA_Locadoras_${Utils.todayISO()}.xlsx`);
+        UI.toast('Relatório Farol SLA exportado em Excel (.xlsx)!', 'success');
+      }
+    };
+
+    /* =========================================================================
+     * 9.5 RENDERIZADOR DA ABA "IMPACTO DOS GRUPOS DE SERVIÇO"
+     * ========================================================================= */
+    Pages.renderImpactoGrupos = function(state) {
+      const allBases = [...new Set(AppState.vehicles.filter(v => v.ativoNaBase !== false).map(v => v.unidadeOperacional || 'Sem Base'))].sort();
+      const selectedBase = AppState.dispUI?.grpBase || '';
+      const grpImpact = Analytics.computeServiceGroupImpact(state, selectedBase);
+
+      document.getElementById('mainContent').innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div>
+            <h1 class="text-xl font-bold text-[#043927]">Impacto dos Grupos de Serviço na Disponibilidade</h1>
+            <p class="text-xs text-[#6B7280]">Ranking deduplicado por placa • Identifica os principais ofensores da disponibilidade geral e por base</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <select onchange="AppState.dispUI.grpBase=this.value; App.renderCurrentPage();" class="px-3 py-2 rounded-lg bg-white border border-[#DCE5E2] font-bold text-[#043927]">
+              <option value="">Consolidado Geral (Todas as Bases)</option>
+              ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${selectedBase === b ? 'selected' : ''}>Base: ${Utils.escapeHTML(b)}</option>`).join('')}
+            </select>
+            <button onclick="Router.go('configuracoes')" class="px-3 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white font-semibold cursor-pointer">
+              Ajustar Classificações
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+          <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs">
+            <h3 class="text-sm font-bold text-[#043927] mb-3">Comparativo Gráfico por Grupo (${grpImpact.totalIndisp} veículos indisponíveis)</h3>
+            <div class="chart-box"><canvas id="tabGrpImpactChart"></canvas></div>
+          </div>
+          <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+            <div class="px-4 py-3 bg-[#F4F7F6] border-b border-[#DCE5E2] text-xs font-bold text-[#043927]">
+              Ranking de Impacto na Disponibilidade ${selectedBase ? `— Base ${Utils.escapeHTML(selectedBase)}` : '— Consolidado Geral'}
+            </div>
+            <div class="overflow-x-auto max-h-[320px]">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                  <tr>
+                    <th class="px-3 py-2.5">Grupo de Serviço</th>
+                    <th class="px-3 py-2.5 text-right">Veíc. Indisp.</th>
+                    <th class="px-3 py-2.5 text-right">Qtd OS</th>
+                    <th class="px-3 py-2.5 text-right">Dias Acum.</th>
+                    <th class="px-3 py-2.5 text-right">% Partic.</th>
+                    <th class="px-3 py-2.5 text-right">Tempo Médio</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#DCE5E2]">
+                  ${grpImpact.ranking.map(g => `
+                    <tr class="hover:bg-[#F4F7F6]">
+                      <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(g.grupo)}</td>
+                      <td class="px-3 py-2 text-right font-extrabold text-[#DC2626]">${g.veiculosIndisp}</td>
+                      <td class="px-3 py-2 text-right">${g.osCount}</td>
+                      <td class="px-3 py-2 text-right">${g.diasAcumulados} d</td>
+                      <td class="px-3 py-2 text-right font-bold">${Utils.formatPct(g.pctParticipacao)}</td>
+                      <td class="px-3 py-2 text-right">${g.tempoMedioDias !== null ? `${g.tempoMedioDias.toFixed(1)} d` : 'Sem dados'}</td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="6" class="p-5 text-center text-[#6B7280]">Nenhum veículo indisponível no filtro selecionado.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+          <div class="px-4 py-3 bg-[#F4F7F6] border-b border-[#DCE5E2] text-xs font-bold uppercase text-[#043927]">
+            Comparativo entre Bases Operacionais × Grupos de Serviço
+          </div>
+          <div class="overflow-x-auto max-h-[360px]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr>
+                  <th class="px-3 py-2.5">Base</th>
+                  <th class="px-3 py-2.5 text-right">Total Parados</th>
+                  ${grpImpact.topGroupsNames.map(gn => `<th class="px-3 py-2.5 text-right">${Utils.escapeHTML(gn)}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${grpImpact.baseComparisonRows.map(row => `
+                  <tr onclick="AppState.dispUI.grpBase='${Utils.escapeHTML(row.base)}'; App.renderCurrentPage();" class="hover:bg-[#F4F7F6] cursor-pointer">
+                    <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(row.base)}</td>
+                    <td class="px-3 py-2 text-right font-extrabold text-[#DC2626]">${row.totalIndisp}</td>
+                    ${grpImpact.topGroupsNames.map(gn => {
+                      const cnt = row.groups[gn] || 0;
+                      return `<td class="px-3 py-2 text-right ${cnt > 0 ? 'font-bold text-slate-800' : 'text-slate-300'}">${cnt}</td>`;
+                    }).join('')}
+                  </tr>
+                `).join('') || `<tr><td colspan="${2 + grpImpact.topGroupsNames.length}" class="p-5 text-center text-[#6B7280]">Sem veículos parados nas bases.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      ChartManager.render('tabGrpImpactChart', {
+        type: 'bar',
+        data: {
+          labels: grpImpact.ranking.slice(0, 10).map(g => g.grupo),
+          datasets: [
+            { label: 'Veículos Indisponíveis', data: grpImpact.ranking.slice(0, 10).map(g => g.veiculosIndisp), backgroundColor: '#043927', borderRadius: 4 },
+            { label: 'Qtd. Ocorrências (OS)', data: grpImpact.ranking.slice(0, 10).map(g => g.osCount), backgroundColor: '#D97706', borderRadius: 4 }
+          ]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
+      });
+    };
+
+    /* =========================================================================
+     * 9.6 RENDERIZADOR DA ABA "FAROL SLA POR LOCADORA"
+     * ========================================================================= */
+    Pages.renderFarolSla = function(state) {
+      const sui = AppState.slaUI;
+      const evalData = SlaEngine.evaluateAll(state);
+      const t = evalData.totals;
+
+      const allLocadoras = [...new Set(evalData.locadoras.map(l => l.locadora))].sort();
+      const allBases = [...new Set(evalData.rows.map(r => r.base).filter(Boolean))].sort();
+      const allTipos = [...new Set(evalData.rows.map(r => r.tipoOcorrencia).filter(Boolean))].sort();
+
+      const activeLocFilter = sui.selectedLocadora || sui.filterLocadora;
+
+      let filteredRows = evalData.rows.filter(r => {
+        if (activeLocFilter && r.locadora !== activeLocFilter) return false;
+        if (sui.filterBase && r.base !== sui.filterBase) return false;
+        if (sui.filterTipo && r.tipoOcorrencia !== sui.filterTipo) return false;
+        if (sui.dateFrom && (!r.entradaISO || r.entradaISO < sui.dateFrom)) return false;
+        if (sui.dateTo && (!r.entradaISO || r.entradaISO > sui.dateTo)) return false;
+        if (sui.filterFarol && r.farol !== sui.filterFarol) return false;
+        if (sui.filterReserva && r.resStatus !== sui.filterReserva) return false;
+        if (sui.filterGlosa) {
+          if (sui.filterGlosa === 'ELEGIVEL' && !r.isEligibleForGlosa) return false;
+          if (sui.filterGlosa !== 'ELEGIVEL' && r.glosaStatus !== sui.filterGlosa) return false;
+        }
+        return true;
+      });
+
+      filteredRows.sort((a, b) => {
+        let cmp = 0;
+        if (sui.sortCol === 'locadora') cmp = (a.locadora || '').localeCompare(b.locadora || '');
+        else if (sui.sortCol === 'vencimento') cmp = (a.vencimentoISO || '').localeCompare(b.vencimentoISO || '');
+        else cmp = (a.diasAtraso || 0) - (b.diasAtraso || 0);
+        if (cmp === 0) cmp = a.placa.localeCompare(b.placa);
+        return sui.sortAsc ? cmp : -cmp;
+      });
+
+      const farolPill = (r) => {
+        const map = {
+          VERDE: [`VERDE • ${r.farolLabel}`, 'bg-emerald-50 text-[#059669] border-emerald-300', 'bg-[#10B981]'],
+          AMARELO: ['AMARELO • Próx. Venc.', 'bg-amber-50 text-[#D97706] border-amber-300', 'bg-[#D97706]'],
+          VERMELHO: ['VERMELHO • SLA Vencido', 'bg-red-50 text-[#DC2626] border-red-300', 'bg-[#DC2626]'],
+          AZUL: ['AZUL • Reserva Disp.', 'bg-sky-50 text-sky-800 border-sky-300', 'bg-sky-600'],
+          ROXO: ['ROXO • Elegível Glosa', 'bg-purple-50 text-purple-900 border-purple-300', 'bg-purple-700']
+        };
+        const [lbl, cls, dot] = map[r.farol] || ['VERDE', 'bg-emerald-50 text-[#059669] border-emerald-200', 'bg-[#10B981]'];
+        return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold border ${cls} whitespace-nowrap"><span class="w-2 h-2 rounded-full ${dot}"></span>${lbl}</span>`;
+      };
+
+      const selectedLocCard = activeLocFilter
+        ? evalData.locadoras.find(l => l.locadora === activeLocFilter)
+        : null;
+
+      document.getElementById('mainContent').innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div>
+            <h1 class="text-xl font-bold text-[#043927]">Farol SLA por Locadora</h1>
+            <p class="text-xs text-[#6B7280]">
+              Parâmetros oficiais: Preventiva (${AppState.settings.slaPreventivaDias}d) • Corretiva (${AppState.settings.slaCorretivaDias}d) • Preditiva (${AppState.settings.slaPreditivaDias !== null && AppState.settings.slaPreditivaDias !== '' ? AppState.settings.slaPreditivaDias + 'd' : 'Configurável'}) • Sinistro (${AppState.settings.slaSinistroDias}d)
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select onchange="Pages.setSlaUI('operatorRole', this.value)" title="Perfil de Acesso para Ações SLA" class="px-2.5 py-2 rounded-lg bg-white border border-[#DCE5E2] text-xs font-semibold text-[#043927]">
+              <option value="coordenador" ${sui.operatorRole === 'coordenador' ? 'selected' : ''}>Perfil: Coordenador (Autorizado)</option>
+              <option value="analista" ${sui.operatorRole === 'analista' ? 'selected' : ''}>Perfil: Analista (Autorizado)</option>
+              <option value="consulta" ${sui.operatorRole === 'consulta' ? 'selected' : ''}>Perfil: Somente Consulta</option>
+            </select>
+            <button onclick="SlaEngine.exportSlaExcel(Analytics.computeFleetState())" class="px-3.5 py-2 rounded-lg bg-white border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-[#059669]"></i>
+              <span>Exportar Farol SLA (.xlsx)</span>
+            </button>
+            <button onclick="Router.go('configuracoes')" class="px-3 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white text-xs font-semibold cursor-pointer">
+              Configurar Prazos
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">Em Manutenção / Indisp.</div>
+            <div class="text-xl font-extrabold text-[#043927] mt-1">${t.emManutencao}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Ocorrências abertas</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">Dentro do SLA</div>
+            <div class="text-xl font-extrabold text-[#059669] mt-1">${t.dentroSla}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Farol Verde</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">Próx. Vencimento</div>
+            <div class="text-xl font-extrabold text-[#D97706] mt-1">${t.proximoVencimento}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Farol Amarelo (≤ ${AppState.settings.slaAvisoHoras}h)</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">SLA Vencido</div>
+            <div class="text-xl font-extrabold text-[#DC2626] mt-1">${t.slaVencido}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Acima do prazo</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-sky-600 shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">Aguardando Reserva</div>
+            <div class="text-xl font-extrabold text-sky-700 mt-1">${t.aguardandoReserva}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Em tramitação</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-purple-700 shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">Elegível p/ Glosa</div>
+            <div class="text-xl font-extrabold text-purple-800 mt-1">${t.elegivelGlosa}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">Vencido sem reserva</div>
+          </div>
+          <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#065F46] shadow-xs">
+            <div class="text-[10px] font-semibold text-[#6B7280] uppercase">% Cumprimento SLA</div>
+            <div class="text-xl font-extrabold text-[#043927] mt-1">${t.pctCumprimentoGeral !== null ? Utils.formatPct(t.pctCumprimentoGeral) : 'Sem encerradas'}</div>
+            <div class="text-[10px] text-[#6B7280] mt-0.5">${evalData.closedRows.length} encerrada(s)</div>
+          </div>
+        </div>
+
+        ${selectedLocCard ? `
+          <div class="bg-white rounded-xl border-2 border-[#043927] p-4 mb-6 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <span class="text-[10px] font-bold uppercase tracking-wider text-[#065F46]">Visão Individual por Locadora</span>
+                <h2 class="text-base font-extrabold text-[#043927]">${Utils.escapeHTML(selectedLocCard.locadora)}</h2>
+              </div>
+              <button onclick="Pages.setSlaUI('selectedLocadora', ''); Pages.setSlaUI('filterLocadora', '');" class="px-3 py-1 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-xs font-semibold text-[#043927] hover:bg-emerald-50 cursor-pointer">
+                Ver Todas as Locadoras
+              </button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
+              <div class="p-2.5 rounded-lg bg-[#F4F7F6]"><span class="text-[#6B7280] block">Veículos Vinculados</span><strong class="text-sm text-[#043927]">${selectedLocCard.totalVeiculos}</strong></div>
+              <div class="p-2.5 rounded-lg bg-[#F4F7F6]"><span class="text-[#6B7280] block">Prev. / Corret. / Pred. / Sin.</span><strong class="text-sm">${selectedLocCard.preventiva} / ${selectedLocCard.corretiva} / ${selectedLocCard.preditiva} / <span class="text-[#DC2626]">${selectedLocCard.sinistro}</span></strong></div>
+              <div class="p-2.5 rounded-lg bg-emerald-50/70"><span class="text-[#059669] block">Dentro / Próx. Venc.</span><strong class="text-sm text-[#059669]">${selectedLocCard.dentroSla} / <span class="text-[#D97706]">${selectedLocCard.proximoVenc}</span></strong></div>
+              <div class="p-2.5 rounded-lg bg-red-50/70"><span class="text-[#DC2626] block">SLA Vencido</span><strong class="text-sm text-[#DC2626]">${selectedLocCard.slaVencido}</strong></div>
+              <div class="p-2.5 rounded-lg bg-purple-50/70"><span class="text-purple-900 block">Elegível / Glosa Sol.</span><strong class="text-sm text-purple-900">${selectedLocCard.elegivelGlosa} / ${selectedLocCard.glosaSolicitada}</strong></div>
+              <div class="p-2.5 rounded-lg bg-[#F4F7F6]"><span class="text-[#6B7280] block">% Cumprimento</span><strong class="text-sm text-[#043927]">${selectedLocCard.pctCumprimento !== null ? Utils.formatPct(selectedLocCard.pctCumprimento) : 'N/D'}</strong></div>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden mb-6 shadow-xs">
+          <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-[#043927]">Farol Consolidado por Locadora &amp; Ranking de Descumprimento</h2>
+              <p class="text-[11px] text-[#6B7280]">Clique em uma locadora para filtrar a tabela de veículos e ver o resumo individual</p>
+            </div>
+            <div class="text-[11px] text-[#4A635B]">
+              <strong>Ranking Cumprimento:</strong> ${evalData.rankingCumprimento.length > 0 ? evalData.rankingCumprimento.slice(0, 3).map(l => `${Utils.escapeHTML(l.locadora)} (${Utils.formatPct(l.pctCumprimento)})`).join(' • ') : 'Sem ocorrências encerradas no período'}
+            </div>
+          </div>
+          <div class="overflow-x-auto max-h-[340px]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr>
+                  <th class="px-3 py-2.5">Locadora</th>
+                  <th class="px-3 py-2.5 text-right">Veíc. Vinc.</th>
+                  <th class="px-3 py-2.5 text-right">Prev.</th>
+                  <th class="px-3 py-2.5 text-right">Corret.</th>
+                  <th class="px-3 py-2.5 text-right">Pred.</th>
+                  <th class="px-3 py-2.5 text-right">Sinistro</th>
+                  <th class="px-3 py-2.5 text-right text-[#059669]">Dentro SLA</th>
+                  <th class="px-3 py-2.5 text-right text-[#D97706]">Próx. Venc.</th>
+                  <th class="px-3 py-2.5 text-right text-[#DC2626]">SLA Vencido</th>
+                  <th class="px-3 py-2.5 text-right">Ag. Reserva</th>
+                  <th class="px-3 py-2.5 text-right">Eleg. Glosa</th>
+                  <th class="px-3 py-2.5 text-right">Glosa Sol.</th>
+                  <th class="px-3 py-2.5 text-right">% Cumprim.</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${evalData.rankingVencidas.map(l => {
+                  const isSel = activeLocFilter === l.locadora;
+                  return `
+                    <tr onclick="Pages.setSlaUI('selectedLocadora', '${Utils.escapeHTML(l.locadora)}'); Pages.setSlaUI('filterLocadora', '${Utils.escapeHTML(l.locadora)}');" class="cursor-pointer ${isSel ? 'bg-emerald-50/90 font-semibold' : 'hover:bg-[#F4F7F6]'}">
+                      <td class="px-3 py-2 font-bold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(l.locadora)}</td>
+                      <td class="px-3 py-2 text-right">${l.totalVeiculos}</td>
+                      <td class="px-3 py-2 text-right">${l.preventiva}</td>
+                      <td class="px-3 py-2 text-right">${l.corretiva}</td>
+                      <td class="px-3 py-2 text-right">${l.preditiva}</td>
+                      <td class="px-3 py-2 text-right text-[#DC2626] font-semibold">${l.sinistro}</td>
+                      <td class="px-3 py-2 text-right text-[#059669] font-semibold">${l.dentroSla}</td>
+                      <td class="px-3 py-2 text-right text-[#D97706] font-semibold">${l.proximoVenc}</td>
+                      <td class="px-3 py-2 text-right text-[#DC2626] font-extrabold">${l.slaVencido}</td>
+                      <td class="px-3 py-2 text-right">${l.aguardandoReserva}</td>
+                      <td class="px-3 py-2 text-right text-purple-800 font-semibold">${l.elegivelGlosa}</td>
+                      <td class="px-3 py-2 text-right">${l.glosaSolicitada}</td>
+                      <td class="px-3 py-2 text-right font-bold">${l.pctCumprimento !== null ? Utils.formatPct(l.pctCumprimento) : '—'}</td>
+                    </tr>
+                  `;
+                }).join('') || `<tr><td colspan="13" class="p-5 text-center text-[#6B7280]">Nenhuma locadora encontrada.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[#043927]">Filtros da Tabela Detalhada de SLA</span>
+            <button onclick="Pages.resetSlaFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Locadora</label>
+              <select onchange="Pages.setSlaUI('filterLocadora', this.value); Pages.setSlaUI('selectedLocadora', this.value);" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todas</option>
+                ${allLocadoras.map(l => `<option value="${Utils.escapeHTML(l)}" ${activeLocFilter === l ? 'selected' : ''}>${Utils.escapeHTML(l)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Base</label>
+              <select onchange="Pages.setSlaUI('filterBase', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todas</option>
+                ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${sui.filterBase === b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Tipo Ocorrência</label>
+              <select onchange="Pages.setSlaUI('filterTipo', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todos</option>
+                ${allTipos.map(tp => `<option value="${Utils.escapeHTML(tp)}" ${sui.filterTipo === tp ? 'selected' : ''}>${Utils.escapeHTML(tp)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Farol / Status SLA</label>
+              <select onchange="Pages.setSlaUI('filterFarol', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todos</option>
+                <option value="VERDE" ${sui.filterFarol === 'VERDE' ? 'selected' : ''}>Verde (Dentro SLA)</option>
+                <option value="AMARELO" ${sui.filterFarol === 'AMARELO' ? 'selected' : ''}>Amarelo (Próx. Venc.)</option>
+                <option value="VERMELHO" ${sui.filterFarol === 'VERMELHO' ? 'selected' : ''}>Vermelho (SLA Vencido)</option>
+                <option value="AZUL" ${sui.filterFarol === 'AZUL' ? 'selected' : ''}>Azul (Reserva Disp.)</option>
+                <option value="ROXO" ${sui.filterGlosa === 'ELEGIVEL' || sui.filterFarol === 'ROXO' ? 'selected' : ''}>Roxo (Elegível Glosa)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Status Reserva</label>
+              <select onchange="Pages.setSlaUI('filterReserva', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todos</option>
+                ${RESERVATION_REQUEST_STATUSES.map(rs => `<option value="${rs}" ${sui.filterReserva === rs ? 'selected' : ''}>${rs}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Status Glosa</label>
+              <select onchange="Pages.setSlaUI('filterGlosa', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                <option value="">Todos</option>
+                <option value="ELEGIVEL" ${sui.filterGlosa === 'ELEGIVEL' ? 'selected' : ''}>Elegível p/ Análise</option>
+                ${GLOSA_STATUSES.map(gs => `<option value="${gs}" ${sui.filterGlosa === gs ? 'selected' : ''}>${gs}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Entrada (De / Até)</label>
+              <div class="flex gap-1">
+                <input type="date" value="${Utils.escapeHTML(sui.dateFrom)}" onchange="Pages.setSlaUI('dateFrom', this.value)" class="w-1/2 px-1.5 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[10px]" />
+                <input type="date" value="${Utils.escapeHTML(sui.dateTo)}" onchange="Pages.setSlaUI('dateTo', this.value)" class="w-1/2 px-1.5 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[10px]" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+          <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-bold text-[#043927]">Ocorrências Monitoradas (${filteredRows.length}) — Clique na placa para abrir a ficha ou use os botões de ação</span>
+            <span class="text-[11px] text-[#6B7280]">Ordenar por: Dias em atraso, Locadora ou Vencimento SLA</span>
+          </div>
+          <div class="overflow-x-auto max-h-[540px]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr>
+                  <th class="px-3 py-2.5">Placa</th>
+                  <th onclick="Pages.sortSlaTable('locadora')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Locadora ${sui.sortCol === 'locadora' ? (sui.sortAsc ? '▲' : '▼') : ''}</th>
+                  <th class="px-3 py-2.5">Base</th>
+                  <th class="px-3 py-2.5">Tipo</th>
+                  <th class="px-3 py-2.5">Entrada</th>
+                  <th onclick="Pages.sortSlaTable('vencimento')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Vencimento SLA ${sui.sortCol === 'vencimento' ? (sui.sortAsc ? '▲' : '▼') : ''}</th>
+                  <th onclick="Pages.sortSlaTable('atraso')" class="px-3 py-2.5 text-right cursor-pointer hover:bg-emerald-50">Dias em Atraso ${sui.sortCol === 'atraso' ? (sui.sortAsc ? '▲' : '▼') : ''}</th>
+                  <th class="px-3 py-2.5">Reserva</th>
+                  <th class="px-3 py-2.5">Glosa</th>
+                  <th class="px-3 py-2.5">Farol</th>
+                  <th class="px-3 py-2.5 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${filteredRows.slice(0, 300).map(r => `
+                  <tr class="hover:bg-[#F4F7F6]">
+                    <td onclick="UI.openVehiclePage('${r.placa}')" class="px-3 py-2.5 font-bold text-[#043927] cursor-pointer hover:underline whitespace-nowrap">${Utils.escapeHTML(r.placa)}</td>
+                    <td class="px-3 py-2.5 font-semibold whitespace-nowrap">${Utils.escapeHTML(r.locadora)}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${Utils.escapeHTML(r.base)}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${Utils.escapeHTML(r.tipoOcorrencia)} <span class="text-[10px] text-[#6B7280]">(${r.slaDias !== null ? r.slaDias + 'd' : 'N/C'})</span></td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${Utils.formatDateBR(r.entradaISO)}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${r.vencimentoISO ? Utils.formatDateBR(r.vencimentoISO) : 'Prazo N/C'}</td>
+                    <td class="px-3 py-2.5 text-right font-extrabold ${r.diasAtraso > 0 ? 'text-[#DC2626]' : 'text-[#059669]'}">${r.diasAtraso > 0 ? `${r.diasAtraso} d` : '0 d'}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">
+                      ${r.hasReservation
+                        ? `<span class="text-sky-800 font-semibold">${Utils.escapeHTML(r.reservation?.placa_reserva || 'Disponibilizada')}</span>`
+                        : `<span class="text-[#6B7280]">${Utils.escapeHTML(r.resStatus)}</span>`}
+                    </td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">
+                      ${r.glosaStatus
+                        ? `<span class="text-purple-900 font-semibold">${Utils.escapeHTML(r.glosaStatus)}</span>`
+                        : (r.isEligibleForGlosa ? '<span class="text-purple-800 font-bold">Elegível p/ análise</span>' : '<span class="text-[#6B7280]">—</span>')}
+                    </td>
+                    <td class="px-3 py-2.5">${farolPill(r)}</td>
+                    <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                      <div class="inline-flex items-center gap-1">
+                        ${r.isOverdue ? `<button onclick="SlaEngine.viewAlertMessageModal('${r.id}', 'reserva')" title="Ver Alerta SLA Vencido" class="px-2 py-1 rounded bg-red-50 text-[#DC2626] border border-red-200 hover:bg-red-100 text-[10px] font-bold cursor-pointer">Alerta</button>` : ''}
+                        <button onclick="SlaEngine.openReservationModal('${r.id}')" class="px-2 py-1 rounded bg-[#F4F7F6] text-[#043927] border border-[#DCE5E2] hover:bg-emerald-50 text-[10px] font-semibold cursor-pointer">Reserva</button>
+                        ${r.isEligibleForGlosa || r.glosaStatus ? `<button onclick="SlaEngine.openGlosaModal('${r.id}')" class="px-2 py-1 rounded bg-purple-50 text-purple-900 border border-purple-200 hover:bg-purple-100 text-[10px] font-semibold cursor-pointer">Glosa</button>` : ''}
+                      </div>
+                    </td>
+                  </tr>
+                `).join('') || `<tr><td colspan="11" class="p-6 text-center text-[#6B7280]">Nenhuma ocorrência de SLA encontrada com os filtros atuais.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    Pages.setSlaUI = function(key, val) {
+      AppState.slaUI[key] = val;
+      App.renderCurrentPage();
+    };
+
+    Pages.resetSlaFilters = function() {
+      AppState.slaUI.selectedLocadora = '';
+      AppState.slaUI.filterLocadora = '';
+      AppState.slaUI.filterBase = '';
+      AppState.slaUI.filterTipo = '';
+      AppState.slaUI.dateFrom = '';
+      AppState.slaUI.dateTo = '';
+      AppState.slaUI.filterFarol = '';
+      AppState.slaUI.filterReserva = '';
+      AppState.slaUI.filterGlosa = '';
+      App.renderCurrentPage();
+    };
+
+    Pages.sortSlaTable = function(col) {
+      if (AppState.slaUI.sortCol === col) {
+        AppState.slaUI.sortAsc = !AppState.slaUI.sortAsc;
+      } else {
+        AppState.slaUI.sortCol = col;
+        AppState.slaUI.sortAsc = col === 'locadora';
+      }
+      App.renderCurrentPage();
+    };
+
     const Router = {
       go(page) {
         AppState.currentPage = page;
@@ -5409,6 +7390,10 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         AppState.auditLogs = await repo.getAll('auditLogs');
         AppState.imports = await repo.getAll('imports');
         AppState.financialPayments = await repo.getAll('financialPayments');
+        AppState.slaOccurrences = await repo.getAll('slaOccurrences');
+        AppState.slaReservations = await repo.getAll('slaReservations');
+        AppState.slaGlosas = await repo.getAll('slaGlosas');
+        AppState.slaAlertsLog = await repo.getAll('slaAlertsLog');
 
         const saved = await repo.getAll('settings');
         const mainSet = saved.find(s => s.key === 'main');
@@ -5417,6 +7402,12 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         const dates = Analytics.getAvailableRefDates();
         if (!AppState.filters.refDate || !dates.includes(AppState.filters.refDate)) {
           AppState.filters.refDate = dates[dates.length - 1] || '';
+        }
+
+        if (AppState.vehicles.length > 0 || AppState.maintenance.length > 0) {
+          await SlaEngine.syncFromFleetAndMaintenance({ silent: true, skipReload: true });
+          AppState.slaOccurrences = await repo.getAll('slaOccurrences');
+          AppState.slaAlertsLog = await repo.getAll('slaAlertsLog');
         }
 
         if (!skipRender) {
@@ -5444,6 +7435,14 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           const st = Analytics.computeFleetState();
           const { alerts } = Analytics.computeAlerts(st);
           const crit = alerts.filter(a => a.severity === 'critico').length;
+          const slaBadge = document.getElementById('sidebarSlaBadge');
+          if (slaBadge) {
+            const slaSummary = SlaEngine.evaluateAll(st);
+            const openCritCount = slaSummary.rows.filter(r => !r.isClosed && (r.farol === 'VERMELHO' || r.farol === 'ROXO')).length;
+            slaBadge.textContent = openCritCount;
+            slaBadge.classList.toggle('hidden', openCritCount === 0);
+          }
+
           ['sidebarAlertBadge', 'topbarAlertBadge'].forEach(id => {
             const el = document.getElementById(id);
             el.textContent = crit;
@@ -5472,6 +7471,8 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           case 'financeiro': Pages.renderFinanceiro(st); break;
           case 'alertas': Pages.renderAlertas(st); break;
           case 'auditoria': Pages.renderAuditoria(); break;
+          case 'impactoGrupos': Pages.renderImpactoGrupos(st); break;
+          case 'farolSla': Pages.renderFarolSla(st); break;
           case 'veiculo': Pages.renderVeiculo(st); break;
           case 'configuracoes': Pages.renderConfiguracoes(); break;
         }
@@ -5530,7 +7531,12 @@ CREATE TABLE IF NOT EXISTS financial_payments (
           statusDisponivel: fd.get('statusDisponivel') || DEFAULT_SETTINGS.statusDisponivel,
           statusOperacao: fd.get('statusOperacao') || DEFAULT_SETTINGS.statusOperacao,
           statusManutencao: fd.get('statusManutencao') || DEFAULT_SETTINGS.statusManutencao,
-          statusSinistro: fd.get('statusSinistro') || DEFAULT_SETTINGS.statusSinistro
+          statusSinistro: fd.get('statusSinistro') || DEFAULT_SETTINGS.statusSinistro,
+          slaPreventivaDias: fd.get('slaPreventivaDias') !== '' ? parseFloat(fd.get('slaPreventivaDias')) : 1,
+          slaCorretivaDias: fd.get('slaCorretivaDias') !== '' ? parseFloat(fd.get('slaCorretivaDias')) : 3,
+          slaPreditivaDias: fd.get('slaPreditivaDias') !== '' ? parseFloat(fd.get('slaPreditivaDias')) : null,
+          slaSinistroDias: fd.get('slaSinistroDias') !== '' ? parseFloat(fd.get('slaSinistroDias')) : 15,
+          slaAvisoHoras: parseInt(fd.get('slaAvisoHoras'), 10) || 24
         };
         await repo.put('settings', AppState.settings);
         await CloudSync.saveSettingsOnline(AppState.settings);
