@@ -3203,17 +3203,67 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         `;
       },
 
-      // 3. DISPONIBILIDADE
+      // 3. DISPONIBILIDADE — EVOLUÇÃO DIÁRIA, MOVIMENTAÇÕES E GRUPOS DE SERVIÇO
       renderDisponibilidade(state) {
-        const k = state.kpis;
         const meta = AppState.settings.metaDisponibilidade;
-        const avails = [...AppState.dailyAvailability].filter(a => a.statusCompletude === 'completo').sort((a, b) => a.refDate.localeCompare(b.refDate));
+        const ui = AppState.dispUI;
+        const allBases = [...new Set(AppState.vehicles.filter(v => v.ativoNaBase !== false).map(v => v.unidadeOperacional || 'Sem Base'))].sort();
+
+        if (ui.selectedBase && !allBases.includes(ui.selectedBase)) {
+          ui.selectedBase = '';
+        }
+
+        const evol = Analytics.computeDisponibilidadeEvolution({
+          base: ui.selectedBase,
+          dateFrom: ui.dateFrom,
+          dateTo: ui.dateTo
+        });
+
+        const cur = evol.currentPoint;
+        const prv = evol.prevPoint;
+        const varPP = evol.variacaoPP;
+        const hasPrev = prv !== null && prv.pctDisponibilidade !== null;
+
+        const varText = varPP === null
+          ? 'Sem histórico anterior'
+          : `${varPP > 0 ? '+' : ''}${varPP.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} p.p.`;
+        const varColor = varPP === null ? 'text-[#6B7280]' : varPP > 0 ? 'text-[#059669]' : varPP < 0 ? 'text-[#DC2626]' : 'text-[#043927]';
+        const varBorder = varPP === null ? 'border-t-[#64748B]' : varPP >= 0 ? 'border-t-[#10B981]' : 'border-t-[#DC2626]';
+
+        // Movimentações Diárias da Frota (Seção 3)
+        const movData = Analytics.computeFleetMovements({
+          base: ui.selectedBase,
+          dateFrom: ui.dateFrom,
+          dateTo: ui.dateTo,
+          searchPlaca: ui.movSearchPlaca,
+          filterTipo: ui.movFilterTipo,
+          filterMotivo: ui.movFilterMotivo,
+          sortCol: ui.movSortCol,
+          sortAsc: ui.movSortAsc
+        });
+        const ms = movData.summary;
+
+        // Impacto dos Grupos de Serviço na Disponibilidade (Seção 4)
+        const grpScopeBase = ui.grpBase !== '' ? ui.grpBase : ui.selectedBase;
+        const grpImpact = Analytics.computeServiceGroupImpact(state, grpScopeBase);
+
+        const movBadge = (tipo) => {
+          const map = {
+            ENTRADA: ['Entrada Operacional', 'bg-emerald-50 text-[#059669] border-emerald-200'],
+            SAIDA: ['Saída Operacional', 'bg-red-50 text-[#DC2626] border-red-200'],
+            TRANSFERENCIA_BASE: ['Transferência de Base', 'bg-sky-50 text-sky-700 border-sky-200'],
+            NAO_CONFIRMADA: ['Não Confirmada / Sem Hist.', 'bg-amber-50 text-[#D97706] border-amber-200']
+          };
+          const [lbl, cls] = map[tipo] || [tipo, 'bg-slate-100 text-slate-600'];
+          return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cls}">${lbl}</span>`;
+        };
 
         document.getElementById('mainContent').innerHTML = `
+          <!-- Cabeçalho e Filtros Gerenciais de Disponibilidade -->
           <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <h1 class="text-xl font-bold text-[#043927]">Disponibilidade da Frota</h1>
-              <p class="text-xs text-[#6B7280]">Fórmula: (Veículos Disponíveis ÷ Veículos Ativos) × 100</p>
+              <h1 class="text-xl font-bold text-[#043927]">Disponibilidade, Movimentações &amp; Impacto por Serviço</h1>
+              <p class="text-xs text-[#6B7280]">Acompanhamento evolutivo da frota • Fórmula: (Veículos Disponíveis ÷ Veículos Ativos) × 100</p>
             </div>
             <div class="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-[#DCE5E2] text-xs shadow-xs">
               <span class="text-[#6B7280] font-semibold">Meta (%):</span>
@@ -3221,48 +3271,437 @@ CREATE TABLE IF NOT EXISTS financial_payments (
             </div>
           </div>
 
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs"><div class="text-xs text-[#6B7280]">Disponibilidade Atual</div><div class="text-2xl font-extrabold text-[#059669] mt-1">${Utils.formatPct(k.pctDisponibilidade)}</div><div class="text-xs text-[#6B7280]">${k.totalDisponiveis} / ${k.total} ativos</div></div>
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs"><div class="text-xs text-[#6B7280]">Indisponibilidade</div><div class="text-2xl font-extrabold text-[#DC2626] mt-1">${Utils.formatPct(k.pctIndisponibilidade)}</div><div class="text-xs text-[#6B7280]">${k.totalIndisponiveis} parados</div></div>
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs"><div class="text-xs text-[#6B7280]">% Manutenção</div><div class="text-2xl font-extrabold text-[#D97706] mt-1">${Utils.formatPct(k.pctManutencao)}</div></div>
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs"><div class="text-xs text-[#6B7280]">% Sinistros</div><div class="text-2xl font-extrabold text-[#DC2626] mt-1">${Utils.formatPct(k.pctSinistro)}</div></div>
+          <!-- Barra de Filtros: Base Operacional e Período -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[#043927]">Filtros de Evolução &amp; Base Operacional</span>
+              <button onclick="Pages.resetDispFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Base Operacional</label>
+                <select onchange="Pages.setDispUI('selectedBase', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#043927] font-bold">
+                  <option value="">Frota Geral Consolidada (Todas as Bases)</option>
+                  ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.selectedBase === b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Data Inicial (Período)</label>
+                <select onchange="Pages.setDispUI('dateFrom', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800">
+                  <option value="">Início do Histórico</option>
+                  ${evol.allDates.map(d => `<option value="${d}" ${ui.dateFrom === d ? 'selected' : ''}>${Utils.formatDateBR(d)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Data Final (Período)</label>
+                <select onchange="Pages.setDispUI('dateTo', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800">
+                  <option value="">Última Data Disponível</option>
+                  ${[...evol.allDates].reverse().map(d => `<option value="${d}" ${ui.dateTo === d ? 'selected' : ''}>${Utils.formatDateBR(d)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="flex items-end">
+                <div class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[11px] text-[#4A635B]">
+                  Escopo ativo: <strong class="text-[#043927]">${ui.selectedBase ? Utils.escapeHTML(ui.selectedBase) : 'Frota Geral'}</strong> (${evol.series.length} data(s) no período)
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs">
-              <h3 class="text-sm font-bold text-[#043927] mb-3">Evolução Diária — Disponibilidade vs Meta</h3>
-              <div class="chart-box"><canvas id="dispC1"></canvas></div>
+          <!-- 2.2 Indicadores Gerenciais (6 Cards) -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5 mb-6">
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Disponibilidade Atual</div>
+              <div class="text-2xl font-extrabold text-[#059669] mt-1">${cur ? Utils.formatPct(cur.pctDisponibilidade) : 'Sem dados'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${cur ? `Ref: ${Utils.formatDateBR(cur.refDate)}` : '—'}</div>
             </div>
-            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs">
-              <h3 class="text-sm font-bold text-[#043927] mb-3">Evolução de Veículos Parados (Manutenção / Sinistro)</h3>
-              <div class="chart-box"><canvas id="dispC2"></canvas></div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Disponibilidade Anterior</div>
+              <div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${hasPrev ? Utils.formatPct(prv.pctDisponibilidade) : '—'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${hasPrev ? `Ref: ${Utils.formatDateBR(prv.refDate)}` : 'Sem histórico anterior'}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 ${varBorder} shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Variação Diária</div>
+              <div class="text-xl font-extrabold ${varColor} mt-1.5">${varText}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${hasPrev ? 'Comparativo dia anterior' : 'Aguardando 2ª data'}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Veículos Ativos</div>
+              <div class="text-2xl font-extrabold text-[#043927] mt-1">${cur ? Utils.formatNumber(cur.totalAtivos) : '—'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">100% da base ativa</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Veículos Disponíveis</div>
+              <div class="text-2xl font-extrabold text-[#059669] mt-1">${cur ? Utils.formatNumber(cur.disponiveis) : '—'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">Aptos / em operação</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Veículos Indisponíveis</div>
+              <div class="text-2xl font-extrabold text-[#DC2626] mt-1">${cur ? Utils.formatNumber(cur.indisponiveis) : '—'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${cur ? `Manut: ${cur.emManutencao} • Sin: ${cur.emSinistro}` : '—'}</div>
+            </div>
+          </div>
+
+          <!-- 2.1 Gráfico Principal de Evolução Diária + Alternador de Visualização -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-8">
+            <div class="lg:col-span-2 bg-white p-4 rounded-xl border border-[#DCE5E2] shadow-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 class="text-sm font-bold text-[#043927]">Evolução Diária da Frota ${ui.selectedBase ? `— ${Utils.escapeHTML(ui.selectedBase)}` : '— Consolidado Geral'}</h3>
+                  <p class="text-[11px] text-[#6B7280]">Passe o mouse sobre os pontos para ver disponibilidade %, ativos, disponíveis, manutenção e sinistros</p>
+                </div>
+                <div class="flex flex-wrap gap-1 bg-[#F4F7F6] p-1 rounded-lg border border-[#DCE5E2] text-[11px]">
+                  <button onclick="Pages.setDispUI('chartMode', 'pct')" class="px-2.5 py-1 rounded font-semibold cursor-pointer ${ui.chartMode === 'pct' ? 'bg-[#043927] text-white' : 'text-slate-600 hover:text-[#043927]'}">1. Disponibilidade (%)</button>
+                  <button onclick="Pages.setDispUI('chartMode', 'qtd')" class="px-2.5 py-1 rounded font-semibold cursor-pointer ${ui.chartMode === 'qtd' ? 'bg-[#043927] text-white' : 'text-slate-600 hover:text-[#043927]'}">2. Disp. e Indisp. (Qtd)</button>
+                  <button onclick="Pages.setDispUI('chartMode', 'ativos')" class="px-2.5 py-1 rounded font-semibold cursor-pointer ${ui.chartMode === 'ativos' ? 'bg-[#043927] text-white' : 'text-slate-600 hover:text-[#043927]'}">3. Total Veículos Ativos</button>
+                </div>
+              </div>
+              <div class="chart-box"><canvas id="dispEvolMainChart"></canvas></div>
+            </div>
+
+            <!-- 2.3 Comparativo por Base Operacional -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs flex flex-col">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex items-center justify-between">
+                <div>
+                  <h3 class="text-xs font-bold uppercase text-[#043927]">Comparativo por Base</h3>
+                  <p class="text-[11px] text-[#6B7280]">Clique em uma base para filtrar o gráfico</p>
+                </div>
+                ${ui.selectedBase ? `<button onclick="Pages.setDispUI('selectedBase', '')" class="text-[11px] font-semibold text-[#065F46] hover:underline">Ver Todas</button>` : ''}
+              </div>
+              <div class="overflow-y-auto max-h-[300px] flex-1">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2">Base</th>
+                      <th class="px-3 py-2 text-right">Disp.</th>
+                      <th class="px-3 py-2 text-right">% Atual</th>
+                      <th class="px-3 py-2 text-right">Var.</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${evol.baseComparison.map(b => {
+                      const isSel = ui.selectedBase === b.base;
+                      const vStr = b.variacaoPP === null ? '—' : `${b.variacaoPP > 0 ? '+' : ''}${b.variacaoPP.toFixed(1)}`;
+                      const vCls = b.variacaoPP === null ? 'text-[#6B7280]' : b.variacaoPP > 0 ? 'text-[#059669]' : b.variacaoPP < 0 ? 'text-[#DC2626]' : 'text-slate-600';
+                      return `<tr onclick="Pages.setDispUI('selectedBase', '${Utils.escapeHTML(b.base)}')" class="cursor-pointer ${isSel ? 'bg-emerald-50/90 font-semibold' : 'hover:bg-[#F4F7F6]'}">
+                        <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(b.base)}</td>
+                        <td class="px-3 py-2 text-right text-[#6B7280]">${b.disponiveis}/${b.total}</td>
+                        <td class="px-3 py-2 text-right font-bold ${(b.pctAtual ?? 0) >= meta ? 'text-[#059669]' : 'text-[#DC2626]'}">${b.pctAtual !== null ? Utils.formatPct(b.pctAtual) : '—'}</td>
+                        <td class="px-3 py-2 text-right font-semibold ${vCls}">${vStr}</td>
+                      </tr>`;
+                    }).join('') || `<tr><td colspan="4" class="p-4 text-center text-[#6B7280]">Sem dados por base.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== SEÇÃO 3: MOVIMENTAÇÃO DIÁRIA DA FROTA ==================== -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-8 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-[#043927] flex items-center gap-2">
+                  <i data-lucide="arrow-left-right" class="w-5 h-5 text-[#065F46]"></i>
+                  <span>Movimentação Diária da Frota</span>
+                </h2>
+                <p class="text-xs text-[#6B7280]">Entradas operacionais, saídas para manutenção/sinistro e transferências entre bases identificadas entre datas consecutivas</p>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-semibold bg-[#F4F7F6] border border-[#DCE5E2] text-[#043927]">
+                ${movData.totalDates} data(s) no histórico
+              </span>
+            </div>
+
+            ${!movData.hasEnoughHistory ? `
+              <div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                <strong>Histórico com apenas 1 data de referência:</strong> Para comparar automaticamente entradas, saídas operacionais e transferências entre dias consecutivos, importe uma nova planilha com a data seguinte. Nenhum dado fictício foi gerado.
+              </div>
+            ` : ''}
+
+            <!-- Resumo de Movimentações -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-xs">
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Entradas Operacionais</div>
+                <div class="text-xl font-extrabold text-[#059669] mt-1">${ms.totalEntradas}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Saídas Operacionais</div>
+                <div class="text-xl font-extrabold text-[#DC2626] mt-1">${ms.totalSaidas}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Saldo Líquido (E - S)</div>
+                <div class="text-xl font-extrabold mt-1 ${ms.saldoLiquido > 0 ? 'text-[#059669]' : ms.saldoLiquido < 0 ? 'text-[#DC2626]' : 'text-[#043927]'}">${ms.saldoLiquido > 0 ? '+' : ''}${ms.saldoLiquido}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Transferências de Base</div>
+                <div class="text-xl font-extrabold text-sky-700 mt-1">${ms.totalTransferencias}</div>
+                <div class="text-[10px] text-[#6B7280]">Não altera total da frota</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Maior Volume Entradas</div>
+                <div class="text-xs font-bold text-[#043927] mt-1.5">${ms.topBasesEntradas.length > 0 ? ms.topBasesEntradas.map(([b, c]) => `${Utils.escapeHTML(b)} (${c})`).join(', ') : 'Sem registros'}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <div class="text-[#6B7280] font-semibold">Maior Volume Saídas</div>
+                <div class="text-xs font-bold text-[#DC2626] mt-1.5">${ms.topBasesSaidas.length > 0 ? ms.topBasesSaidas.map(([b, c]) => `${Utils.escapeHTML(b)} (${c})`).join(', ') : 'Sem registros'}</div>
+              </div>
+            </div>
+
+            <!-- Filtros da Movimentação Diária -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-4 text-xs">
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Pesquisar Placa</label>
+                <input type="text" value="${Utils.escapeHTML(ui.movSearchPlaca)}" oninput="Pages.setDispUI('movSearchPlaca', this.value)" placeholder="Ex: ABC1D23..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Tipo de Movimentação</label>
+                <select onchange="Pages.setDispUI('movFilterTipo', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800">
+                  <option value="">Todas as Movimentações</option>
+                  <option value="ENTRADA" ${ui.movFilterTipo === 'ENTRADA' ? 'selected' : ''}>Entradas Operacionais</option>
+                  <option value="SAIDA" ${ui.movFilterTipo === 'SAIDA' ? 'selected' : ''}>Saídas Operacionais</option>
+                  <option value="TRANSFERENCIA_BASE" ${ui.movFilterTipo === 'TRANSFERENCIA_BASE' ? 'selected' : ''}>Transferências entre Bases</option>
+                  <option value="NAO_CONFIRMADA" ${ui.movFilterTipo === 'NAO_CONFIRMADA' ? 'selected' : ''}>Não Confirmadas / Sem Histórico</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Filtrar por Motivo</label>
+                <input type="text" value="${Utils.escapeHTML(ui.movFilterMotivo)}" oninput="Pages.setDispUI('movFilterMotivo', this.value)" placeholder="Ex: corretiva, sinistro, retorno..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+              </div>
+              <div class="flex items-end">
+                <div class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[11px] text-[#6B7280]">
+                  Exibindo <strong class="text-[#043927]">${movData.movements.length}</strong> registro(s) • Clique no cabeçalho para ordenar
+                </div>
+              </div>
+            </div>
+
+            <!-- Tabela de Movimentações -->
+            <div class="overflow-x-auto max-h-[420px] border border-[#DCE5E2] rounded-xl">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                  <tr>
+                    <th onclick="Pages.sortDispMovements('date')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Data ${ui.movSortCol === 'date' ? (ui.movSortAsc ? '▲' : '▼') : ''}</th>
+                    <th onclick="Pages.sortDispMovements('placa')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Placa ${ui.movSortCol === 'placa' ? (ui.movSortAsc ? '▲' : '▼') : ''}</th>
+                    <th onclick="Pages.sortDispMovements('base')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Base Operacional ${ui.movSortCol === 'base' ? (ui.movSortAsc ? '▲' : '▼') : ''}</th>
+                    <th class="px-3 py-2.5">Status Anterior</th>
+                    <th class="px-3 py-2.5">Status Atual</th>
+                    <th onclick="Pages.sortDispMovements('tipo')" class="px-3 py-2.5 cursor-pointer hover:bg-emerald-50">Tipo de Movimentação</th>
+                    <th class="px-3 py-2.5">Motivo</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#DCE5E2]">
+                  ${movData.movements.slice(0, 300).map(m => `
+                    <tr onclick="UI.openVehiclePage('${m.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                      <td class="px-3 py-2.5 font-semibold text-[#043927] whitespace-nowrap">${Utils.formatDateBR(m.date)}</td>
+                      <td class="px-3 py-2.5 font-bold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(m.placa)}</td>
+                      <td class="px-3 py-2.5 whitespace-nowrap">
+                        ${m.tipoMovimentacao === 'TRANSFERENCIA_BASE'
+                          ? `<span class="font-semibold text-sky-800">${Utils.escapeHTML(m.baseOrigem)} → ${Utils.escapeHTML(m.baseDestino)}</span>`
+                          : Utils.escapeHTML(m.base)}
+                      </td>
+                      <td class="px-3 py-2.5 text-[#6B7280]">${Utils.escapeHTML(m.statusAnterior)}</td>
+                      <td class="px-3 py-2.5 font-medium text-slate-800">${Utils.escapeHTML(m.statusAtual)}</td>
+                      <td class="px-3 py-2.5 whitespace-nowrap">${movBadge(m.tipoMovimentacao)}</td>
+                      <td class="px-3 py-2.5 max-w-[280px] truncate" title="${Utils.escapeHTML(m.motivo)}">${Utils.escapeHTML(m.motivo)}</td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="7" class="p-6 text-center text-[#6B7280]">Nenhuma movimentação encontrada para os filtros selecionados.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ==================== SEÇÃO 4: IMPACTO DOS GRUPOS DE SERVIÇO NA DISPONIBILIDADE ==================== -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-[#043927] flex items-center gap-2">
+                  <i data-lucide="layers" class="w-5 h-5 text-[#065F46]"></i>
+                  <span>Impacto dos Grupos de Serviço na Disponibilidade</span>
+                </h2>
+                <p class="text-xs text-[#6B7280]">Ranking deduplicado por placa (cada veículo indisponível é atribuído ao seu grupo principal responsável, evitando dupla contagem)</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <select onchange="Pages.setDispUI('grpBase', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#043927] font-bold">
+                  <option value="">Escopo: ${ui.selectedBase ? `Base Filtrada (${Utils.escapeHTML(ui.selectedBase)})` : 'Frota Geral Consolidada'}</option>
+                  ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.grpBase === b ? 'selected' : ''}>Analisar Base: ${Utils.escapeHTML(b)}</option>`).join('')}
+                </select>
+                <button onclick="Router.go('configuracoes')" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold cursor-pointer">
+                  Configurar Mapeamento
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+              <!-- Gráfico de Barras Horizontais -->
+              <div class="p-4 rounded-xl bg-[#F4F7F6]/60 border border-[#DCE5E2]">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Grupos que Mais Impactam a Indisponibilidade (${grpImpact.totalIndisp} veículos)</h3>
+                <div class="chart-box"><canvas id="dispServiceGroupChart"></canvas></div>
+              </div>
+
+              <!-- Tabela de Ranking Geral / por Base -->
+              <div class="border border-[#DCE5E2] rounded-xl overflow-hidden">
+                <div class="px-4 py-2.5 bg-[#F4F7F6] border-b border-[#DCE5E2] text-xs font-bold text-[#043927]">
+                  Detalhamento por Grupo de Serviço ${grpScopeBase ? `— ${Utils.escapeHTML(grpScopeBase)}` : '— Consolidado'}
+                </div>
+                <div class="overflow-x-auto max-h-[310px]">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                      <tr>
+                        <th class="px-3 py-2.5">Grupo de Serviço</th>
+                        <th class="px-3 py-2.5 text-right" title="Veículos indisponíveis atribuídos a este grupo como causa principal">Veíc. Indisp.</th>
+                        <th class="px-3 py-2.5 text-right">Placas OS</th>
+                        <th class="px-3 py-2.5 text-right">Qtd OS</th>
+                        <th class="px-3 py-2.5 text-right">% Partic.</th>
+                        <th class="px-3 py-2.5 text-right">Tempo Médio</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#DCE5E2]">
+                      ${grpImpact.ranking.map(g => `
+                        <tr class="hover:bg-[#F4F7F6]">
+                          <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(g.grupo)}</td>
+                          <td class="px-3 py-2 text-right font-extrabold text-[#DC2626]">${g.veiculosIndisp}</td>
+                          <td class="px-3 py-2 text-right font-semibold">${g.placasDistintas}</td>
+                          <td class="px-3 py-2 text-right text-[#6B7280]">${g.osCount}</td>
+                          <td class="px-3 py-2 text-right font-bold text-[#043927]">${Utils.formatPct(g.pctParticipacao)}</td>
+                          <td class="px-3 py-2 text-right whitespace-nowrap">${g.tempoMedioDias !== null ? `${g.tempoMedioDias.toFixed(1)} d` : 'Sem dados'}</td>
+                        </tr>
+                      `).join('') || `<tr><td colspan="6" class="p-6 text-center text-[#6B7280]">Nenhum veículo indisponível no escopo selecionado.</td></tr>`}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4.2 Comparação entre Bases por Grupo de Serviço -->
+            <div class="border border-[#DCE5E2] rounded-xl overflow-hidden">
+              <div class="px-4 py-3 bg-[#F4F7F6] border-b border-[#DCE5E2] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-xs font-bold uppercase text-[#043927]">Concentração por Base Operacional × Grupo de Serviço</h3>
+                  <p class="text-[11px] text-[#6B7280]">Identifica quais bases concentram maior quantidade de veículos parados em cada grupo</p>
+                </div>
+              </div>
+              <div class="overflow-x-auto max-h-[340px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">Base</th>
+                      <th class="px-3 py-2.5 text-right">Total Parados</th>
+                      ${grpImpact.topGroupsNames.map(gn => `<th class="px-3 py-2.5 text-right">${Utils.escapeHTML(gn)}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${grpImpact.baseComparisonRows.map(row => `
+                      <tr onclick="Pages.setDispUI('grpBase', '${Utils.escapeHTML(row.base)}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                        <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(row.base)}</td>
+                        <td class="px-3 py-2 text-right font-extrabold text-[#DC2626]">${row.totalIndisp}</td>
+                        ${grpImpact.topGroupsNames.map(gn => {
+                          const cnt = row.groups[gn] || 0;
+                          return `<td class="px-3 py-2 text-right ${cnt > 0 ? 'font-bold text-slate-800' : 'text-slate-300'}">${cnt}</td>`;
+                        }).join('')}
+                      </tr>
+                    `).join('') || `<tr><td colspan="${2 + grpImpact.topGroupsNames.length}" class="p-5 text-center text-[#6B7280]">Sem veículos parados nas bases.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         `;
 
-        ChartManager.render('dispC1', {
-          type: 'line',
-          data: {
-            labels: avails.map(a => Utils.formatDateBR(a.refDate)),
-            datasets: [
-              { label: 'Disponibilidade %', data: avails.map(a => Number((a.pctDisponibilidade || 0).toFixed(1))), borderColor: '#043927', backgroundColor: 'rgba(4,57,39,0.08)', fill: true, tension: 0.3 },
-              { label: 'Meta %', data: avails.map(() => meta), borderColor: '#10B981', borderDash: [5, 5], pointRadius: 0 }
-            ]
-          },
-          options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } } }
-        });
+        // Renderiza gráfico principal de evolução diária (2.1)
+        const labels = evol.series.map(pt => Utils.formatDateBR(pt.refDate));
+        const tooltipConfig = {
+          callbacks: {
+            afterBody: (items) => {
+              if (!items || !items.length) return [];
+              const idx = items[0].dataIndex;
+              const pt = evol.series[idx];
+              if (!pt) return [];
+              return [
+                `• Disponibilidade: ${pt.pctDisponibilidade !== null ? pt.pctDisponibilidade.toFixed(1) + '%' : 'N/D'}`,
+                `• Veículos Ativos: ${pt.totalAtivos}`,
+                `• Disponíveis: ${pt.disponiveis}`,
+                `• Indisp. Manutenção: ${pt.emManutencao}`,
+                `• Indisp. Sinistro: ${pt.emSinistro}`
+              ];
+            }
+          }
+        };
 
-        ChartManager.render('dispC2', {
+        if (ui.chartMode === 'qtd') {
+          ChartManager.render('dispEvolMainChart', {
+            type: 'line',
+            data: {
+              labels,
+              datasets: [
+                { label: 'Disponíveis', data: evol.series.map(p => p.disponiveis), borderColor: '#059669', backgroundColor: 'rgba(16,185,129,0.08)', fill: false, tension: 0.3, pointRadius: 4 },
+                { label: 'Indisp. Manutenção', data: evol.series.map(p => p.emManutencao), borderColor: '#D97706', backgroundColor: 'rgba(217,119,6,0.1)', fill: false, tension: 0.3, pointRadius: 4 },
+                { label: 'Indisp. Sinistro', data: evol.series.map(p => p.emSinistro), borderColor: '#DC2626', backgroundColor: 'rgba(220,38,38,0.1)', fill: false, tension: 0.3, pointRadius: 4 }
+              ]
+            },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig } }
+          });
+        } else if (ui.chartMode === 'ativos') {
+          ChartManager.render('dispEvolMainChart', {
+            type: 'line',
+            data: {
+              labels,
+              datasets: [
+                { label: 'Total Veículos Ativos', data: evol.series.map(p => p.totalAtivos), borderColor: '#043927', backgroundColor: 'rgba(4,57,39,0.08)', fill: true, tension: 0.3, pointRadius: 4 },
+                { label: 'Disponíveis', data: evol.series.map(p => p.disponiveis), borderColor: '#10B981', borderDash: [4, 4], fill: false, tension: 0.3, pointRadius: 4 }
+              ]
+            },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig } }
+          });
+        } else {
+          ChartManager.render('dispEvolMainChart', {
+            type: 'line',
+            data: {
+              labels,
+              datasets: [
+                { label: 'Disponibilidade %', data: evol.series.map(p => p.pctDisponibilidade !== null ? Number(p.pctDisponibilidade.toFixed(1)) : null), borderColor: '#043927', backgroundColor: 'rgba(4,57,39,0.08)', fill: true, tension: 0.3, pointRadius: 5 },
+                { label: `Meta (${meta}%)`, data: evol.series.map(() => meta), borderColor: '#10B981', borderDash: [5, 5], pointRadius: 0 }
+              ]
+            },
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } }, plugins: { tooltip: tooltipConfig } }
+          });
+        }
+
+        // Renderiza gráfico de barras horizontais dos Grupos de Serviço (4.1)
+        const topGroups = grpImpact.ranking.slice(0, 10);
+        ChartManager.render('dispServiceGroupChart', {
           type: 'bar',
           data: {
-            labels: avails.map(a => Utils.formatDateBR(a.refDate)),
+            labels: topGroups.map(g => g.grupo),
             datasets: [
-              { label: 'Manutenção', data: avails.map(a => a.emManutencao || 0), backgroundColor: '#D97706' },
-              { label: 'Sinistro', data: avails.map(a => a.emSinistro || 0), backgroundColor: '#DC2626' }
+              { label: 'Veículos Indisponíveis', data: topGroups.map(g => g.veiculosIndisp), backgroundColor: '#043927', borderRadius: 4 },
+              { label: 'Qtd. OS Relacionadas', data: topGroups.map(g => g.osCount), backgroundColor: '#D97706', borderRadius: 4 }
             ]
           },
-          options: { responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true }, y: { stacked: true } } }
+          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
         });
+      },
+
+      setDispUI(key, val) {
+        AppState.dispUI[key] = val;
+        App.renderCurrentPage();
+      },
+
+      resetDispFilters() {
+        AppState.dispUI.selectedBase = '';
+        AppState.dispUI.dateFrom = '';
+        AppState.dispUI.dateTo = '';
+        AppState.dispUI.movSearchPlaca = '';
+        AppState.dispUI.movFilterTipo = '';
+        AppState.dispUI.movFilterMotivo = '';
+        AppState.dispUI.grpBase = '';
+        App.renderCurrentPage();
+      },
+
+      sortDispMovements(col) {
+        if (AppState.dispUI.movSortCol === col) {
+          AppState.dispUI.movSortAsc = !AppState.dispUI.movSortAsc;
+        } else {
+          AppState.dispUI.movSortCol = col;
+          AppState.dispUI.movSortAsc = col !== 'date';
+        }
+        App.renderCurrentPage();
       },
 
       // 4. ANÁLISE POR BASE
@@ -3674,20 +4113,249 @@ CREATE TABLE IF NOT EXISTS financial_payments (
         });
       },
 
-      // 8. ALERTAS OPERACIONAIS
+      // 8. ALERTAS OPERACIONAIS — SEPARAÇÃO POR TIPO DE INDISPONIBILIDADE E ALERTAS
       renderAlertas(state) {
+        const aui = AppState.alertasUI;
+        const allBases = [...new Set(AppState.vehicles.filter(v => v.ativoNaBase !== false).map(v => v.unidadeOperacional || 'Sem Base'))].sort();
+
+        if (aui.filterBase && !allBases.includes(aui.filterBase)) {
+          aui.filterBase = '';
+        }
+
+        const breakdown = Analytics.computeUnavailabilityBreakdown(state, {
+          filterBase: aui.filterBase,
+          searchPlaca: aui.searchPlaca,
+          entryFrom: aui.entryFrom,
+          entryTo: aui.entryTo,
+          sortDaysAsc: aui.sortDaysAsc
+        });
+        const { buckets, summary } = breakdown;
         const { alerts, criticalVehicles } = Analytics.computeAlerts(state);
 
+        const renderMaintTable = (items, emptyMsg) => `
+          <div class="overflow-x-auto max-h-[340px]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr>
+                  <th class="px-3 py-2.5">Placa</th>
+                  <th class="px-3 py-2.5">Base</th>
+                  <th class="px-3 py-2.5">Tipo</th>
+                  <th class="px-3 py-2.5">Grupo de Serviço</th>
+                  <th class="px-3 py-2.5">Problema</th>
+                  <th class="px-3 py-2.5">Oficina</th>
+                  <th class="px-3 py-2.5">Data Entrada</th>
+                  <th onclick="Pages.toggleAlertasSortDays()" class="px-3 py-2.5 text-right cursor-pointer hover:bg-emerald-50">Dias Parado ${aui.sortDaysAsc ? '▲' : '▼'}</th>
+                  <th class="px-3 py-2.5">Previsão Saída</th>
+                  <th class="px-3 py-2.5">Status da OS</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${items.map(item => `
+                  <tr onclick="UI.openVehiclePage('${item.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                    <td class="px-3 py-2 font-bold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(item.placa)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.base)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap font-semibold">${Utils.escapeHTML(item.tipo)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[#F4F7F6] border border-[#DCE5E2] text-[11px] font-medium">${Utils.escapeHTML(item.grupoServico)}</span></td>
+                    <td class="px-3 py-2 max-w-[230px] truncate" title="${Utils.escapeHTML(item.problema)}">${Utils.escapeHTML(item.problema)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.oficina)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.formatDateBR(item.entrada)}</td>
+                    <td class="px-3 py-2 text-right font-extrabold ${(item.diasParado ?? 0) > AppState.settings.alertaDiasCritico ? 'text-[#DC2626]' : 'text-[#043927]'}">${item.diasParado !== null ? `${item.diasParado} d` : '—'}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${item.previsaoSaida ? `<span class="${item.isOverdue ? 'text-[#DC2626] font-bold' : ''}">${Utils.formatDateBR(item.previsaoSaida)}</span>` : '<span class="text-[#D97706] font-semibold">Sem previsão</span>'}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.statusOS)}</td>
+                  </tr>
+                `).join('') || `<tr><td colspan="10" class="p-5 text-center text-[#6B7280]">${emptyMsg}</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        const renderSinistrosTable = (items) => `
+          <div class="overflow-x-auto max-h-[340px]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr>
+                  <th class="px-3 py-2.5">Placa</th>
+                  <th class="px-3 py-2.5">Base</th>
+                  <th class="px-3 py-2.5">Data Sinistro / Entrada</th>
+                  <th class="px-3 py-2.5">Descrição da Ocorrência</th>
+                  <th class="px-3 py-2.5">Oficina Responsável</th>
+                  <th onclick="Pages.toggleAlertasSortDays()" class="px-3 py-2.5 text-right cursor-pointer hover:bg-emerald-50">Dias Parado ${aui.sortDaysAsc ? '▲' : '▼'}</th>
+                  <th class="px-3 py-2.5">Previsão de Liberação</th>
+                  <th class="px-3 py-2.5">Status Atual</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${items.map(item => `
+                  <tr onclick="UI.openVehiclePage('${item.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                    <td class="px-3 py-2 font-bold text-[#DC2626] whitespace-nowrap">${Utils.escapeHTML(item.placa)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.base)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.formatDateBR(item.entrada)}</td>
+                    <td class="px-3 py-2 max-w-[260px] truncate" title="${Utils.escapeHTML(item.problema)}">${Utils.escapeHTML(item.problema)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.oficina)}</td>
+                    <td class="px-3 py-2 text-right font-extrabold text-[#DC2626]">${item.diasParado !== null ? `${item.diasParado} d` : '—'}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${item.previsaoSaida ? `<span class="${item.isOverdue ? 'text-[#DC2626] font-bold' : ''}">${Utils.formatDateBR(item.previsaoSaida)}</span>` : '<span class="text-[#D97706] font-semibold">Sem previsão</span>'}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(item.statusOS)}</td>
+                  </tr>
+                `).join('') || `<tr><td colspan="8" class="p-5 text-center text-[#6B7280]">Nenhum veículo parado por sinistro nos filtros atuais.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
+
         document.getElementById('mainContent').innerHTML = `
-          <div class="mb-5">
-            <h1 class="text-xl font-bold text-[#043927]">Alertas Operacionais & Veículos Críticos</h1>
-            <p class="text-xs text-[#6B7280]">Identificação automática de desvios de oficina, previsões vencidas e bases abaixo da meta</p>
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h1 class="text-xl font-bold text-[#043927]">Alertas Operacionais &amp; Composição da Indisponibilidade</h1>
+              <p class="text-xs text-[#6B7280]">Separação deduplicada por placa entre Manutenção Corretiva, Preventiva, Preditiva e Sinistros</p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-white border border-[#DCE5E2] text-[#043927]">
+              Data Ref: ${Utils.formatDateBR(state.refDate)}
+            </span>
           </div>
 
+          <!-- Resumo Consolidado da Indisponibilidade -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mb-5">
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Indisp. por Manutenção</div>
+              <div class="text-2xl font-extrabold text-[#D97706] mt-1">${summary.totalManutencao}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${summary.totalIndisponiveis > 0 ? Utils.formatPct((summary.totalManutencao / summary.totalIndisponiveis) * 100) : '0,0%'} da indisponibilidade</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Indisp. por Sinistros</div>
+              <div class="text-2xl font-extrabold text-[#DC2626] mt-1">${summary.totalSinistros}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${Utils.formatPct(summary.pctSinistros)} da indisponibilidade</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Total Indisponíveis</div>
+              <div class="text-2xl font-extrabold text-[#043927] mt-1">${summary.totalIndisponiveis}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${summary.placasDistintas} placa(s) distinta(s)</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Participação por Categoria</div>
+              <div class="mt-1.5 space-y-0.5 text-[11px]">
+                <div class="flex justify-between"><span>Corretiva:</span><strong>${buckets.corretiva.length} (${Utils.formatPct(summary.pctCorretiva)})</strong></div>
+                <div class="flex justify-between"><span>Preventiva:</span><strong>${buckets.preventiva.length} (${Utils.formatPct(summary.pctPreventiva)})</strong></div>
+                <div class="flex justify-between"><span>Preditiva:</span><strong>${buckets.preditiva.length} (${Utils.formatPct(summary.pctPreditiva)})</strong></div>
+                <div class="flex justify-between text-[#DC2626]"><span>Sinistros:</span><strong>${buckets.sinistros.length} (${Utils.formatPct(summary.pctSinistros)})</strong></div>
+                ${buckets.naoIdentificado.length > 0 ? `<div class="flex justify-between text-[#6B7280]"><span>Não identif.:</span><strong>${buckets.naoIdentificado.length} (${Utils.formatPct(summary.pctNaoIdentificado)})</strong></div>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- Filtros das Seções de Indisponibilidade -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-6 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[#043927]">Filtros de Veículos Indisponíveis</span>
+              <button onclick="Pages.resetAlertasFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Base Operacional</label>
+                <select onchange="Pages.setAlertasUI('filterBase', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800">
+                  <option value="">Todas as Bases</option>
+                  ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${aui.filterBase === b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Pesquisar Placa</label>
+                <input type="text" value="${Utils.escapeHTML(aui.searchPlaca)}" oninput="Pages.setAlertasUI('searchPlaca', this.value)" placeholder="Ex: TXT4F98..." class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Entrada na Oficina (De)</label>
+                <input type="date" value="${Utils.escapeHTML(aui.entryFrom)}" onchange="Pages.setAlertasUI('entryFrom', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-[#6B7280] mb-1">Entrada na Oficina (Até)</label>
+                <input type="date" value="${Utils.escapeHTML(aui.entryTo)}" onchange="Pages.setAlertasUI('entryTo', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800" />
+              </div>
+              <div class="flex items-end">
+                <button onclick="Pages.toggleAlertasSortDays()" class="w-full py-2 px-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold transition cursor-pointer">
+                  Ordenar Dias Parado: ${aui.sortDaysAsc ? 'Menor → Maior' : 'Maior → Menor'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 SEÇÕES DISTINTAS (5.1) -->
+          <div class="space-y-6 mb-8">
+            <!-- 1. Manutenção Corretiva -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#D97706]"></span>
+                  <h2 class="text-sm font-bold text-[#043927]">1. Manutenção Corretiva</h2>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-[#D97706] border border-amber-200">
+                  ${buckets.corretiva.length} veículo(s) • ${Utils.formatPct(summary.pctCorretiva)}
+                </span>
+              </div>
+              ${renderMaintTable(buckets.corretiva, 'Nenhum veículo parado em manutenção corretiva nos filtros atuais.')}
+            </div>
+
+            <!-- 2. Manutenção Preventiva -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#065F46]"></span>
+                  <h2 class="text-sm font-bold text-[#043927]">2. Manutenção Preventiva</h2>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-[#059669] border border-emerald-200">
+                  ${buckets.preventiva.length} veículo(s) • ${Utils.formatPct(summary.pctPreventiva)}
+                </span>
+              </div>
+              ${renderMaintTable(buckets.preventiva, 'Nenhum veículo parado em manutenção preventiva nos filtros atuais.')}
+            </div>
+
+            <!-- 3. Manutenção Preditiva -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#0F4C5C]"></span>
+                  <h2 class="text-sm font-bold text-[#043927]">3. Manutenção Preditiva</h2>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-[#0F4C5C] border border-sky-200">
+                  ${buckets.preditiva.length} veículo(s) • ${Utils.formatPct(summary.pctPreditiva)}
+                </span>
+              </div>
+              ${renderMaintTable(buckets.preditiva, 'Nenhum veículo classificado como manutenção preditiva nos registros de origem.')}
+            </div>
+
+            <!-- 4. Sinistros (Seção Independente) -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-red-50/60 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#DC2626]"></span>
+                  <h2 class="text-sm font-bold text-[#DC2626]">4. Sinistros (Seção Independente)</h2>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-50 text-[#DC2626] border border-red-200">
+                  ${buckets.sinistros.length} veículo(s) • ${Utils.formatPct(summary.pctSinistros)}
+                </span>
+              </div>
+              ${renderSinistrosTable(buckets.sinistros)}
+            </div>
+
+            ${buckets.naoIdentificado.length > 0 ? `
+              <!-- Categoria Auxiliar: Tipo não identificado (5.3) -->
+              <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+                <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                    <h2 class="text-sm font-bold text-slate-700">Tipo não identificado</h2>
+                  </div>
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                    ${buckets.naoIdentificado.length} veículo(s) • ${Utils.formatPct(summary.pctNaoIdentificado)}
+                  </span>
+                </div>
+                ${renderMaintTable(buckets.naoIdentificado, 'Nenhum registro sem tipo identificado.')}
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- Alertas Operacionais Ativos & Ranking de Criticidade -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
             <div class="lg:col-span-2 bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
-              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Alertas Ativos (${alerts.length})</div>
-              <div class="divide-y divide-[#DCE5E2] max-h-[580px] overflow-y-auto">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Alertas Operacionais Ativos (${alerts.length})</div>
+              <div class="divide-y divide-[#DCE5E2] max-h-[440px] overflow-y-auto">
                 ${alerts.map(a => `
                   <div ${a.placa ? `onclick="UI.openVehiclePage('${a.placa}')"` : ''} class="p-3.5 hover:bg-[#F4F7F6] flex items-start gap-3 ${a.placa ? 'cursor-pointer' : ''}">
                     <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${a.severity === 'critico' ? 'bg-red-50 text-[#DC2626] border border-red-200' : 'bg-amber-50 text-[#D97706] border border-amber-200'}">${a.severity}</span>
@@ -3702,7 +4370,7 @@ CREATE TABLE IF NOT EXISTS financial_payments (
 
             <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
               <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Ranking de Criticidade (${criticalVehicles.length})</div>
-              <div class="divide-y divide-[#DCE5E2] max-h-[580px] overflow-y-auto">
+              <div class="divide-y divide-[#DCE5E2] max-h-[440px] overflow-y-auto">
                 ${criticalVehicles.slice(0, 30).map((v, i) => `
                   <div onclick="UI.openVehiclePage('${v.placa}')" class="p-3 hover:bg-[#F4F7F6] cursor-pointer flex items-center justify-between text-xs">
                     <div>
@@ -3715,6 +4383,24 @@ CREATE TABLE IF NOT EXISTS financial_payments (
             </div>
           </div>
         `;
+      },
+
+      setAlertasUI(key, val) {
+        AppState.alertasUI[key] = val;
+        App.renderCurrentPage();
+      },
+
+      resetAlertasFilters() {
+        AppState.alertasUI.filterBase = '';
+        AppState.alertasUI.searchPlaca = '';
+        AppState.alertasUI.entryFrom = '';
+        AppState.alertasUI.entryTo = '';
+        App.renderCurrentPage();
+      },
+
+      toggleAlertasSortDays() {
+        AppState.alertasUI.sortDaysAsc = !AppState.alertasUI.sortDaysAsc;
+        App.renderCurrentPage();
       },
 
       // 9. AUDITORIA
@@ -4599,6 +5285,33 @@ CREATE TABLE IF NOT EXISTS financial_payments (
             </div>
           </div>
 
+          <!-- Mapeamento Personalizado de Grupos de Serviço (Seção 4.3) -->
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-6 shadow-xs">
+            <h3 class="text-sm font-bold text-[#043927] mb-1">Mapeamento Personalizado de Grupos de Serviço</h3>
+            <p class="text-xs text-[#4A635B] mb-3">Relacione termos ou descrições existentes na planilha aos grupos de serviço desejados para o ranking de impacto na disponibilidade</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs mb-3">
+              <input id="mapPatternInput" type="text" placeholder="Termo na planilha (ex: embreagem, bateria, baú...)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              <input id="mapGroupInput" type="text" placeholder="Grupo de Serviço (ex: Câmbio / Embreagem)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              <button type="button" onclick="App.addServiceGroupMapping()" class="px-4 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white font-semibold transition cursor-pointer">Adicionar Regra</button>
+            </div>
+            <div class="overflow-x-auto border border-[#DCE5E2] rounded-lg">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2]">
+                  <tr><th class="px-3 py-2">Termo / Valor na Planilha</th><th class="px-3 py-2">Grupo de Serviço Atribuído</th><th class="px-3 py-2 text-right">Ação</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[#DCE5E2]">
+                  ${(s.serviceGroupMappings || []).map((m, idx) => `
+                    <tr>
+                      <td class="px-3 py-2 font-semibold">${Utils.escapeHTML(m.pattern)}</td>
+                      <td class="px-3 py-2 text-[#043927] font-bold">${Utils.escapeHTML(m.group)}</td>
+                      <td class="px-3 py-2 text-right"><button type="button" onclick="App.removeServiceGroupMapping(${idx})" class="text-[#DC2626] font-semibold hover:underline">Remover</button></td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="3" class="p-3 text-center text-[#6B7280]">Nenhuma regra personalizada cadastrada (classificação automática ativa).</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
             <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Histórico de Importações (${imps.length})</div>
             <table class="w-full text-xs text-left">
@@ -4768,6 +5481,31 @@ CREATE TABLE IF NOT EXISTS financial_payments (
       setFilter(k, v) { AppState.filters[k] = v; this.renderCurrentPage(); },
       clearFilters() {
         AppState.filters = { refDate: Analytics.getLatestRefDate(), base: '', embarcador: '', modelo: '', tipoVeiculo: '', statusFrota: '', tipoManutencao: '' };
+        this.renderCurrentPage();
+      },
+
+      async addServiceGroupMapping() {
+        const pattern = document.getElementById('mapPatternInput')?.value.trim() || '';
+        const group = document.getElementById('mapGroupInput')?.value.trim() || '';
+        if (!pattern || !group) {
+          return UI.toast('Informe o termo da planilha e o grupo de serviço.', 'error');
+        }
+        const list = Array.isArray(AppState.settings.serviceGroupMappings) ? [...AppState.settings.serviceGroupMappings] : [];
+        list.push({ pattern, group });
+        AppState.settings.serviceGroupMappings = list;
+        await repo.put('settings', AppState.settings);
+        await CloudSync.saveSettingsOnline(AppState.settings);
+        UI.toast('Regra de grupo de serviço salva!', 'success');
+        this.renderCurrentPage();
+      },
+
+      async removeServiceGroupMapping(idx) {
+        const list = Array.isArray(AppState.settings.serviceGroupMappings) ? [...AppState.settings.serviceGroupMappings] : [];
+        list.splice(idx, 1);
+        AppState.settings.serviceGroupMappings = list;
+        await repo.put('settings', AppState.settings);
+        await CloudSync.saveSettingsOnline(AppState.settings);
+        UI.toast('Regra removida.', 'info');
         this.renderCurrentPage();
       },
 
