@@ -3863,10 +3863,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 mb-6">
             ${kpi('Frota Total', Utils.formatNumber(k.total), '100% da base filtrada', 'text-[#043927]', 'border-t-[#043927]')}
             ${kpi('Disponíveis', Utils.formatNumber(k.totalDisponiveis), `${Utils.formatPct(k.pctDisponibilidade)} aptos`, 'text-[#059669]', 'border-t-[#10B981]')}
-            ${kpi('Em Operação', Utils.formatNumber(k.emOperacao), `${k.total ? Utils.formatPct((k.emOperacao/k.total)*100) : '—'} em rota`, 'text-[#065F46]', 'border-t-[#10B981]')}
             ${kpi('Em Manutenção', Utils.formatNumber(k.emManutencao), `${Utils.formatPct(k.pctManutencao)} veículos únicos`, 'text-[#D97706]', 'border-t-[#D97706]')}
             ${kpi('Em Sinistro', Utils.formatNumber(k.emSinistro), `${Utils.formatPct(k.pctSinistro)} veículos únicos`, 'text-[#DC2626]', 'border-t-[#DC2626]')}
-            ${kpi('Parados Outros', Utils.formatNumber(k.outrosParados), `${k.total ? Utils.formatPct((k.outrosParados/k.total)*100) : '—'} sem OS`, 'text-[#475569]', 'border-t-[#64748B]')}
             ${kpi('% Disponibilidade', Utils.formatPct(k.pctDisponibilidade), `<span class="px-1.5 py-0.5 rounded font-semibold ${above ? 'bg-emerald-50 text-[#059669]' : 'bg-red-50 text-[#DC2626]'}">Meta: ${meta}%</span>`, above ? 'text-[#059669]' : 'text-[#DC2626]', above ? 'border-t-[#10B981]' : 'border-t-[#DC2626]')}
             ${kpi('% Disp. sem Sinistros', Utils.formatPct(k.pctDisponibilidadeSemSinistros), `${k.totalDisponiveis}/${k.totalSemSinistros} ativos (${ganhoSemSin !== null ? '+' + ganhoSemSin.toFixed(1).replace('.', ',') + ' p.p.' : '—'})`, aboveSemSin ? 'text-[#059669]' : 'text-[#0F4C5C]', 'border-t-[#0F4C5C]')}
             ${kpi('% Indisponibilidade', Utils.formatPct(k.pctIndisponibilidade), `${k.totalIndisponiveis} veículos parados`, 'text-[#DC2626]', 'border-t-[#DC2626]')}
