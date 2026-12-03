@@ -274,7 +274,7 @@
         <button data-page="auditoria" onclick="Router.go('auditoria')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="file-clock" class="w-4 h-4 shrink-0"></i><span>Auditoria</span>
         </button>
-        <button data-page="configuracoes" onclick="Router.go('configuracoes')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+        <button id="navConfigBtn" data-page="configuracoes" onclick="Router.go('configuracoes')" class="nav-item hidden w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="settings" class="w-4 h-4 shrink-0"></i><span>Configurações & Backup</span>
         </button>
       </nav>
@@ -1543,7 +1543,29 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
     /* =========================================================================
      * 3.6 SERVIÇO DE AUTENTICAÇÃO CORPORATIVA (TELA DE LOGIN)
      * ========================================================================= */
+    const ADMIN_EMAIL = 'alexsander.miranda@delunatransportes.com.br';
+
     const AuthService = {
+      isAdmin() {
+        const email = (AppState.currentUser?.email || '').trim().toLowerCase();
+        return email === ADMIN_EMAIL;
+      },
+
+      applyRolePermissions() {
+        const isAdmin = this.isAdmin();
+        const cfgBtn = document.getElementById('navConfigBtn');
+        if (cfgBtn) {
+          cfgBtn.classList.toggle('hidden', !isAdmin);
+        }
+        document.querySelectorAll('.admin-only-btn').forEach(el => {
+          el.classList.toggle('hidden', !isAdmin);
+        });
+        if (!isAdmin && AppState.currentPage === 'configuracoes') {
+          AppState.currentPage = 'dashboard';
+          document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === 'dashboard'));
+        }
+      },
+
       switchAuthTab(mode) {
         AppState.authMode = mode;
         const btnIn = document.getElementById('tabLoginSignIn');
@@ -1634,6 +1656,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         document.getElementById('loginScreen').classList.add('hidden');
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('topbarUserEmail').textContent = user?.email || 'Usuário Online';
+        AuthService.applyRolePermissions();
         CloudSync.updateStatusBadges(true, 'Nuvem Supabase Online');
         lucide.createIcons();
 
@@ -1675,6 +1698,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         document.getElementById('loginScreen').classList.add('hidden');
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('topbarUserEmail').textContent = 'Modo Local (Offline)';
+        AuthService.applyRolePermissions();
         CloudSync.updateStatusBadges(false, 'IndexedDB Local');
         lucide.createIcons();
 
@@ -1710,6 +1734,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         }
         AppState.currentUser = null;
         AppState.isOfflineMode = false;
+        AuthService.applyRolePermissions();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('loginScreen').classList.remove('hidden');
         lucide.createIcons();
@@ -4389,7 +4414,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                   <option value="">Escopo: ${ui.selectedBase ? `Base Filtrada (${Utils.escapeHTML(ui.selectedBase)})` : 'Frota Geral Consolidada'}</option>
                   ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.grpBase === b ? 'selected' : ''}>Analisar Base: ${Utils.escapeHTML(b)}</option>`).join('')}
                 </select>
-                <button onclick="Router.go('configuracoes')" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold cursor-pointer">
+                <button onclick="Router.go('configuracoes')" class="admin-only-btn ${AuthService.isAdmin() ? '' : 'hidden'} px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold cursor-pointer">
                   Configurar Mapeamento
                 </button>
               </div>
@@ -7337,6 +7362,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
     const Router = {
       go(page) {
+        if (page === 'configuracoes' && !AuthService.isAdmin()) {
+          UI.toast('Acesso restrito ao administrador do sistema.', 'error');
+          page = 'dashboard';
+        }
         AppState.currentPage = page;
         document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
         UI.toggleSidebar(false);
@@ -7435,6 +7464,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       updateShell() {
+        AuthService.applyRolePermissions();
         const activeV = AppState.vehicles.filter(v => v.ativoNaBase !== false).length;
         const datesCount = Analytics.getAvailableRefDates().length;
         const finCount = AppState.financialPayments.length;
@@ -7491,7 +7521,14 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           case 'impactoGrupos': Pages.renderImpactoGrupos(st); break;
           case 'farolSla': Pages.renderFarolSla(st); break;
           case 'veiculo': Pages.renderVeiculo(st); break;
-          case 'configuracoes': Pages.renderConfiguracoes(); break;
+          case 'configuracoes':
+            if (!AuthService.isAdmin()) {
+              AppState.currentPage = 'dashboard';
+              Pages.renderDashboard(st);
+            } else {
+              Pages.renderConfiguracoes();
+            }
+            break;
         }
         lucide.createIcons();
       },
