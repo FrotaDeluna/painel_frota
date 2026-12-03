@@ -1970,7 +1970,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           divergences,
           kpis: {
             total, totalDisponiveis, emOperacao, disponiveisLivre, emManutencao, emSinistro, outrosParados, totalIndisponiveis,
+            totalSemSinistros: Math.max(0, total - emSinistro),
             pctDisponibilidade: total > 0 ? (totalDisponiveis / total) * 100 : null,
+            pctDisponibilidadeSemSinistros: (total - emSinistro) > 0 ? (totalDisponiveis / (total - emSinistro)) * 100 : null,
+            pctDisponibilidadePotencialSemSinistros: total > 0 ? ((totalDisponiveis + emSinistro) / total) * 100 : null,
             pctIndisponibilidade: total > 0 ? (totalIndisponiveis / total) * 100 : null,
             pctManutencao: total > 0 ? (emManutencao / total) * 100 : null,
             pctSinistro: total > 0 ? (emSinistro / total) * 100 : null
@@ -3830,6 +3833,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const k = state.kpis;
         const meta = AppState.settings.metaDisponibilidade;
         const above = k.pctDisponibilidade !== null && k.pctDisponibilidade >= meta;
+        const aboveSemSin = k.pctDisponibilidadeSemSinistros !== null && k.pctDisponibilidadeSemSinistros >= meta;
+        const ganhoSemSin = (k.pctDisponibilidadeSemSinistros !== null && k.pctDisponibilidade !== null)
+          ? (k.pctDisponibilidadeSemSinistros - k.pctDisponibilidade)
+          : null;
 
         const kpi = (lbl, val, sub, color, borderTop = 'border-t-[#043927]') => `
           <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 ${borderTop} p-4 flex flex-col justify-between shadow-xs">
@@ -3850,6 +3857,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             ${kpi('Em Sinistro', Utils.formatNumber(k.emSinistro), `${Utils.formatPct(k.pctSinistro)} veículos únicos`, 'text-[#DC2626]', 'border-t-[#DC2626]')}
             ${kpi('Parados Outros', Utils.formatNumber(k.outrosParados), `${k.total ? Utils.formatPct((k.outrosParados/k.total)*100) : '—'} sem OS`, 'text-[#475569]', 'border-t-[#64748B]')}
             ${kpi('% Disponibilidade', Utils.formatPct(k.pctDisponibilidade), `<span class="px-1.5 py-0.5 rounded font-semibold ${above ? 'bg-emerald-50 text-[#059669]' : 'bg-red-50 text-[#DC2626]'}">Meta: ${meta}%</span>`, above ? 'text-[#059669]' : 'text-[#DC2626]', above ? 'border-t-[#10B981]' : 'border-t-[#DC2626]')}
+            ${kpi('% Disp. sem Sinistros', Utils.formatPct(k.pctDisponibilidadeSemSinistros), `${k.totalDisponiveis}/${k.totalSemSinistros} ativos (${ganhoSemSin !== null ? '+' + ganhoSemSin.toFixed(1).replace('.', ',') + ' p.p.' : '—'})`, aboveSemSin ? 'text-[#059669]' : 'text-[#0F4C5C]', 'border-t-[#0F4C5C]')}
             ${kpi('% Indisponibilidade', Utils.formatPct(k.pctIndisponibilidade), `${k.totalIndisponiveis} veículos parados`, 'text-[#DC2626]', 'border-t-[#DC2626]')}
             ${kpi('% Manutenção', Utils.formatPct(k.pctManutencao), `${k.emManutencao} parados oficina`, 'text-[#D97706]', 'border-t-[#D97706]')}
             ${kpi('% Sinistros', Utils.formatPct(k.pctSinistro), `${k.emSinistro} sinistrados`, 'text-[#DC2626]', 'border-t-[#DC2626]')}
