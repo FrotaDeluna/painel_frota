@@ -1408,6 +1408,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               custoEstimado: s.custo_estimado, custoAprovado: s.custo_aprovado,
               desconto: s.desconto, motivoReprovacao: s.motivo_reprovacao || '', cliente: s.cliente || ''
             }));
+            await repo.clearStore('dailyMaintSnapshots');
             await repo.bulkPut('dailyMaintSnapshots', mappedS);
           }
 
@@ -1569,8 +1570,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         if (this.isConnected && !AppState.isOfflineMode) {
           await this.pullAllFromCloud();
         }
-        await Importer.autoLoadFromRepository('', { checkUpdates: true });
-        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: true });
+        await Importer.autoLoadFromRepository('', { checkUpdates: false });
+        await FinanceImporter.autoLoadFromRepository('', { checkUpdates: false });
         await App.reloadFromDB();
         UI.toast('Painel sincronizado com os dados mais recentes!', 'success');
       }
@@ -2856,7 +2857,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const { buf, fname } = found;
         const sig = Utils.computeBufferSignature(buf, fname);
-        const prevSig = localStorage.getItem('deluna_fleet_repo_sig') || '';
+        const prevSig = localStorage.getItem('deluna_fleet_repo_sig_v2') || '';
         if (checkUpdates && AppState.vehicles.length > 0 && sig === prevSig) {
           return true;
         }
@@ -2864,7 +2865,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         Pages.renderLoadingState(`Sincronizando planilha "${fname}" do repositório...`);
         const ok = await this.processWorkbookArrayBuffer(buf, fname, { silent: true });
         if (ok) {
-          localStorage.setItem('deluna_fleet_repo_sig', sig);
+          localStorage.setItem('deluna_fleet_repo_sig_v2', sig);
           localStorage.setItem('deluna_repo_xlsx_path', fname);
           UI.toast(`Base de frota "${fname}" sincronizada do repositório!`, 'success');
           return true;
