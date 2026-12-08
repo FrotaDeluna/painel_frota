@@ -987,6 +987,27 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         return true;
       }
 
+      async deleteByKeys(storeName, keys) {
+        if (!keys || keys.length === 0) return true;
+        if (this.memStores[storeName]) {
+          keys.forEach(k => this.memStores[storeName].delete(k));
+        }
+        if (await this._canUseStore(storeName)) {
+          return new Promise((resolve) => {
+            try {
+              const tx = this.db.transaction(storeName, 'readwrite');
+              const store = tx.objectStore(storeName);
+              keys.forEach(k => store.delete(k));
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(true);
+            } catch (_) {
+              resolve(true);
+            }
+          });
+        }
+        return true;
+      }
+
       async clearStore(storeName) {
         if (this.memStores[storeName]) this.memStores[storeName].clear();
         if (await this._canUseStore(storeName)) {
@@ -1281,6 +1302,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
           await this.upsertChunks('vehicles', vRows, 'placa');
           await this.upsertChunks('maintenance', mRows, 'os');
+          const snapDates = [...new Set(sRows.map(s => s.ref_date).filter(Boolean))];
+          if (snapDates.length > 0) {
+            await this.client.from('daily_maint_snapshots').delete().in('ref_date', snapDates);
+          }
           await this.upsertChunks('daily_maint_snapshots', sRows, 'id');
           await this.upsertChunks('daily_availability', aRows, 'ref_date');
 
@@ -3157,6 +3182,32 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               isClosed: shouldOverwriteFields ? isClosedNow : prevOS.isClosed,
               historyLog
             };
+          }
+        });
+
+        // Remove snapshots antigos das datas reimportadas para evitar acúmulo de OS fantasmas
+        const existingSnaps = await repo.getAll('dailyMaintSnapshots');
+        const reimportedDateSet = new Set(sortedDates);
+        const staleSnapIds = existingSnaps
+          .filter(s => reimportedDateSet.has(s.refDate))
+          .map(s => s.id);
+        if (staleSnapIds.length > 0) {
+          await repo.deleteByKeys('dailyMaintSnapshots', staleSnapIds);
+        }
+
+        // Marca como encerradas as OS abertas que não constam mais na data mais recente da planilha
+        const latestDayOSIds = new Set(
+          parsedMaintRows.filter(r => r.refDate === latestImportDate).map(r => r.os)
+        );
+        Object.keys(maintConsolidadoMap).forEach(osKey => {
+          const item = maintConsolidadoMap[osKey];
+          if (item && !item.isClosed && !latestDayOSIds.has(osKey) && (item.lastRefDate || '') < latestImportDate) {
+            maintConsolidadoMap[osKey] = {
+              ...item,
+              isClosed: true,
+              saidaReal: item.saidaReal || latestImportDate
+            };
+            summary.ocorrenciasEncerradas++;
           }
         });
 
