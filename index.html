@@ -80,6 +80,7 @@
   <input type="file" id="excelFileInput" accept=".xlsx,.xls" class="hidden" />
   <input type="file" id="backupFileInput" accept=".json" class="hidden" />
   <input type="file" id="financeFileInput" accept=".xlsx,.xls" class="hidden" />
+  <input type="file" id="checklistFileInput" accept=".xlsx,.xls" class="hidden" />
 
   <!-- Container de Toasts -->
   <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
@@ -87,118 +88,7 @@
   <!-- Overlay mobile sidebar -->
   <div id="sidebarOverlay" onclick="UI.toggleSidebar(false)" class="fixed inset-0 bg-slate-900/50 z-30 hidden lg:hidden"></div>
 
-  <!-- ==================== TELA DE LOGIN CORPORATIVO DELUNA ==================== -->
-  <div id="loginScreen" class="fixed inset-0 z-50 bg-[#F4F7F6] flex flex-col justify-between overflow-y-auto">
-    <!-- Marca d'água DeLuna -->
-    <div class="fixed bottom-12 right-4 pointer-events-none select-none z-0 opacity-75">
-      <svg width="260" height="240" viewBox="0 0 240 220" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <g transform="rotate(-14 60 65)">
-          <rect x="20" y="25" width="76" height="76" rx="6" fill="#E5EBE8"/>
-          <circle cx="96" cy="63" r="15" fill="#E5EBE8"/>
-          <circle cx="58" cy="101" r="15" fill="#E5EBE8"/>
-        </g>
-        <rect x="132" y="42" width="84" height="84" rx="6" fill="#E5EBE8"/>
-        <circle cx="132" cy="84" r="16" fill="#F4F7F6"/>
-        <circle cx="174" cy="126" r="16" fill="#E5EBE8"/>
-        <rect x="44" y="130" width="84" height="84" rx="6" fill="#E5EBE8"/>
-        <circle cx="86" cy="130" r="16" fill="#F4F7F6"/>
-        <circle cx="128" cy="172" r="16" fill="#E5EBE8"/>
-        <rect x="132" y="130" width="84" height="84" rx="6" fill="#E5EBE8"/>
-        <circle cx="132" cy="172" r="16" fill="#F4F7F6"/>
-      </svg>
-    </div>
-
-    <!-- Faixa institucional superior -->
-    <div class="w-full shrink-0 z-10">
-      <div class="h-2 w-full bg-[#043927]"></div>
-      <div class="bg-white/90 border-b border-[#DCE5E2] px-6 py-2.5 flex items-center justify-between text-xs">
-        <span class="font-bold text-[#043927] flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-[#043927]"></span>
-          Sistema produzido por Alexsander da Costa
-        </span>
-        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200 flex items-center gap-1.5">
-          <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
-          Portal Corporativo
-        </span>
-      </div>
-    </div>
-
-    <!-- Card Central de Login -->
-    <div class="flex-1 flex items-center justify-center p-4 z-10">
-      <div class="w-full max-w-md bg-white rounded-2xl border border-[#DCE5E2] shadow-xl overflow-hidden">
-        <!-- Cabeçalho do Card com Logo DeLUNA -->
-        <div class="p-6 pb-5 border-b border-[#DCE5E2] text-center bg-white">
-          <div class="inline-flex items-center justify-center gap-3 mb-2">
-            <svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <g transform="rotate(-14 11 11)">
-                <rect x="4" y="4" width="13" height="13" rx="1.5" fill="#043927"/>
-                <circle cx="17" cy="10.5" r="3" fill="#043927"/>
-                <circle cx="10.5" cy="17" r="3" fill="#043927"/>
-              </g>
-              <rect x="23" y="7" width="14" height="14" rx="1.5" fill="#7A8282"/>
-              <circle cx="23" cy="14" r="3" fill="#FFFFFF"/>
-              <circle cx="30" cy="21" r="3" fill="#7A8282"/>
-              <rect x="7" y="23" width="14" height="14" rx="1.5" fill="#7A8282"/>
-              <circle cx="14" cy="23" r="3" fill="#FFFFFF"/>
-              <circle cx="21" cy="30" r="3" fill="#7A8282"/>
-              <rect x="23" y="23" width="14" height="14" rx="1.5" fill="#043927"/>
-              <circle cx="23" cy="30" r="3" fill="#FFFFFF"/>
-              <circle cx="30" cy="23" r="3" fill="#043927"/>
-            </svg>
-            <div class="text-left leading-none notranslate" translate="no">
-              <div class="text-2xl tracking-tight text-[#043927] notranslate" translate="no"><span class="font-normal">De</span><span class="font-extrabold">LUNA</span></div>
-              <div class="text-[10px] font-medium text-[#4A635B] mt-0.5">Soluções em Transportes e Logística</div>
-            </div>
-          </div>
-          <p class="text-xs font-semibold text-[#043927] mt-2">Acesso Restrito — Coordenação de Frota &amp; BI</p>
-        </div>
-
-        <!-- Abas Entrar / Criar Conta -->
-        <div class="grid grid-cols-2 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold">
-          <button type="button" id="tabLoginSignIn" onclick="AuthService.switchAuthTab('signin')" class="py-3 bg-white text-[#043927] border-b-2 border-[#043927]">Entrar no Sistema</button>
-          <button type="button" id="tabLoginSignUp" onclick="AuthService.switchAuthTab('signup')" class="py-3 text-[#4A635B] hover:text-[#043927]">Criar Conta</button>
-        </div>
-
-        <div class="p-6 space-y-4">
-          <div id="authFeedbackBox" class="hidden p-3 rounded-lg text-xs font-medium"></div>
-
-          <form id="authForm" onsubmit="AuthService.handleSubmit(event)" class="space-y-3.5 text-xs">
-            <div>
-              <label class="block font-semibold text-[#0F241D] mb-1">E-mail Corporativo</label>
-              <input id="authEmail" type="email" required placeholder="usuario@deluna.com.br" class="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#0F241D] focus:outline-none focus:ring-2 focus:ring-[#043927] focus:bg-white" />
-            </div>
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="font-semibold text-[#0F241D]">Senha</label>
-                <button type="button" onclick="AuthService.handleResetPassword()" class="text-[11px] font-semibold text-[#065F46] hover:underline">Esqueci minha senha</button>
-              </div>
-              <input id="authPassword" type="password" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-[#0F241D] focus:outline-none focus:ring-2 focus:ring-[#043927] focus:bg-white" />
-            </div>
-            <button type="submit" id="authSubmitBtn" class="w-full py-2.5 px-4 bg-[#043927] hover:bg-[#065F46] text-white font-bold rounded-lg shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
-              <i data-lucide="log-in" class="w-4 h-4"></i>
-              <span>Acessar Painel Online</span>
-            </button>
-          </form>
-
-          <!-- Acesso em Modo Local Offline -->
-          <div class="pt-1 border-t border-[#DCE5E2]">
-            <button type="button" onclick="AuthService.enterOfflineMode()" class="w-full py-2.5 px-4 bg-[#F4F7F6] hover:bg-slate-200/80 text-[#0F241D] border border-[#DCE5E2] font-semibold text-xs rounded-lg transition flex items-center justify-center gap-2 cursor-pointer">
-              <i data-lucide="hard-drive" class="w-4 h-4 text-[#043927]"></i>
-              <span>Acessar em Modo Local (IndexedDB Offline)</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Rodapé Obrigatório na Tela de Login -->
-    <footer class="z-10 border-t-2 border-[#043927] bg-white px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#4A635B]">
-      <span class="font-bold text-[#043927] text-sm">Produzido por Alexsander Miranda</span>
-      <span>DeLUNA Soluções em Transportes e Logística • Plataforma FleetBI</span>
-    </footer>
-  </div>
-
-  <div id="appShell" class="hidden flex min-h-screen w-full relative">
+  <div id="appShell" class="flex min-h-screen w-full relative">
     <!-- ==================== SIDEBAR DELUNA (#043927) ==================== -->
     <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-[#043927] text-emerald-50/90 flex flex-col shrink-0 transition-transform duration-200 -translate-x-full lg:translate-x-0 shadow-lg">
       <!-- Bloco da Marca DeLuna em fundo branco limpo -->
@@ -253,6 +143,10 @@
         <button data-page="historicoData" onclick="Router.go('historicoData')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="calendar-clock" class="w-4 h-4 shrink-0"></i><span>Histórico por Data</span>
         </button>
+        <button data-page="checklists" onclick="Router.go('checklists')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="clipboard-check" class="w-4 h-4 shrink-0"></i><span>Gestão de Checklists</span></span>
+          <span id="sidebarChkBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">0</span>
+        </button>
 
         <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Oficina & Sinistros</div>
         <button data-page="manutencao" onclick="Router.go('manutencao')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
@@ -285,7 +179,7 @@
         <button data-page="auditoria" onclick="Router.go('auditoria')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="file-clock" class="w-4 h-4 shrink-0"></i><span>Auditoria</span>
         </button>
-        <button id="navConfigBtn" data-page="configuracoes" onclick="Router.go('configuracoes')" class="nav-item hidden w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+        <button id="navConfigBtn" data-page="configuracoes" onclick="Router.go('configuracoes')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="settings" class="w-4 h-4 shrink-0"></i><span>Configurações & Backup</span>
         </button>
       </nav>
@@ -351,7 +245,7 @@
         <div class="flex items-center gap-2 sm:gap-3 shrink-0">
           <!-- Badge de Usuário e Status Nuvem -->
           <div class="hidden xl:flex flex-col items-end text-right pr-2 border-r border-[#DCE5E2]">
-            <span id="topbarUserEmail" class="text-[11px] font-bold text-[#043927]">Modo Local (Offline)</span>
+            <span id="topbarUserEmail" class="text-[11px] font-bold text-[#043927]">Acesso Direto • DeLUNA FleetBI</span>
             <span id="lastImportText" class="text-[10px] text-[#4A635B]">Nenhuma base importada</span>
           </div>
 
@@ -365,9 +259,7 @@
             <span id="topbarAlertBadge" class="hidden absolute -top-1.5 -right-1.5 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-red-600 text-white">0</span>
           </button>
 
-          <button onclick="AuthService.logout()" title="Sair / Trocar Conta" class="p-2 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-[#DC2626] transition cursor-pointer">
-            <i data-lucide="log-out" class="w-4 h-4"></i>
-          </button>
+
         </div>
 
         <!-- Texto visível em telas pequenas -->
@@ -380,8 +272,42 @@
       <main id="mainContent" class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto relative z-10"></main>
 
       <!-- RODAPÉ FIXO OBRIGATÓRIO EM TODAS AS TELAS -->
-      <footer class="relative z-10 border-t-2 border-[#043927] bg-white px-6 py-3.5 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B7280]">
-        <span class="font-bold text-[#043927] text-sm">Produzido por Alexsander Miranda</span>
+      <footer class="relative z-10 border-t-2 border-[#043927] bg-white px-6 py-3 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B7280]">
+        <div class="flex items-center gap-3">
+          <div class="bg-[#0B1120] px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center"><svg class="h-7 w-auto" viewBox="0 0 360 110" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ACM Intelligence">
+              <defs>
+                <linearGradient id="acmFooterBlue1" x1="15" y1="85" x2="105" y2="15" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0f2c67" />
+                  <stop offset="55%" stop-color="#0284c7" />
+                  <stop offset="100%" stop-color="#38bdf8" />
+                </linearGradient>
+                <linearGradient id="acmFooterSwoosh1" x1="15" y1="88" x2="132" y2="28" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0369a1" />
+                  <stop offset="50%" stop-color="#22d3ee" />
+                  <stop offset="100%" stop-color="#0284c7" />
+                </linearGradient>
+                <linearGradient id="acmBarsGrad" x1="55" y1="75" x2="88" y2="42" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0284c7" />
+                  <stop offset="100%" stop-color="#38bdf8" />
+                </linearGradient>
+                <linearGradient id="acmLettersGrad" x1="160" y1="20" x2="340" y2="65" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#ffffff" />
+                  <stop offset="100%" stop-color="#cbd5e1" />
+                </linearGradient>
+              </defs>
+              <path d="M22 86L66 19C68.5 15.2 74.1 15.2 76.6 19L118 86H97L71.3 43.5L43 86H22Z" fill="url(#acmFooterBlue1)" />
+              <rect x="57" y="67" width="8" height="14" rx="1.5" fill="url(#acmBarsGrad)" />
+              <rect x="69" y="59" width="8" height="22" rx="1.5" fill="url(#acmBarsGrad)" />
+              <rect x="81" y="50" width="8" height="31" rx="1.5" fill="url(#acmBarsGrad)" />
+              <path d="M12 91C45 94 98 76 125 46C136 33 128 22 103 25C119 26 123 35 113 46C88 73 43 87 12 91Z" fill="url(#acmFooterSwoosh1)" />
+              <line x1="145" y1="22" x2="145" y2="88" stroke="#0ea5e9" stroke-width="2.5" stroke-linecap="round" />
+              <path d="M165 62L187 24H197L219 62H208L192 33.5L176 62H165Z" fill="url(#acmLettersGrad)" />
+              <path d="M262 32H239C234.5 32 231 35.5 231 40V46C231 50.5 234.5 54 239 54H262V62H238C228.5 62 221 54.5 221 45V41C221 31.5 228.5 24 238 24H262V32Z" fill="url(#acmLettersGrad)" />
+              <path d="M273 62V24H283L304 49L325 24H335V62H325V38L304 62L283 38V62H273Z" fill="url(#acmLettersGrad)" />
+              <text x="166" y="83" fill="#38bdf8" font-family="Outfit, sans-serif" font-weight="600" font-size="14.5" letter-spacing="5.8">INTELLIGENCE</text>
+            </svg></div>
+          <span class="font-bold text-[#043927] text-sm">Produzido por Alexsander Miranda</span>
+        </div>
         <span>DeLUNA Soluções em Transportes e Logística • FleetBI (IndexedDB)</span>
       </footer>
     </div>
@@ -773,7 +699,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
     class HistRepository {
       constructor() {
         this.dbName = 'FleetBI_HistDB';
-        this.dbVersion = 3;
+        this.dbVersion = 4;
         this.db = null;
         this.initPromise = null;
         this.memStores = {
@@ -789,7 +715,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           slaOccurrences: new Map(),
           slaReservations: new Map(),
           slaGlosas: new Map(),
-          slaAlertsLog: new Map()
+          slaAlertsLog: new Map(),
+          checklists: new Map(),
+          checklistInconformidades: new Map()
         };
         this._autoId = 1;
       }
@@ -806,7 +734,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           slaOccurrences: 'id',
           slaReservations: 'occurrence_id',
           slaGlosas: 'occurrence_id',
-          slaAlertsLog: 'id'
+          slaAlertsLog: 'id',
+          checklists: 'id',
+          checklistInconformidades: 'id'
         };
         return map[storeName] || 'id';
       }
@@ -825,6 +755,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         if (!db.objectStoreNames.contains('slaReservations')) db.createObjectStore('slaReservations', { keyPath: 'occurrence_id' });
         if (!db.objectStoreNames.contains('slaGlosas')) db.createObjectStore('slaGlosas', { keyPath: 'occurrence_id' });
         if (!db.objectStoreNames.contains('slaAlertsLog')) db.createObjectStore('slaAlertsLog', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('checklists')) db.createObjectStore('checklists', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('checklistInconformidades')) db.createObjectStore('checklistInconformidades', { keyPath: 'id' });
       }
 
       _openDB(version = null) {
@@ -1098,6 +1030,25 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       slaReservations: [],
       slaGlosas: [],
       slaAlertsLog: [],
+      checklists: [],
+      checklistInconformidades: [],
+      maintUI: {
+        subTab: 'oficina',
+        statusFilter: '',
+        paretoMetric: 'falhas'
+      },
+      checklistUI: {
+        subTab: 'gerencial',
+        base: '',
+        embarcador: '',
+        contexto: '',
+        dateFrom: '',
+        dateTo: '',
+        grupo: '',
+        search: '',
+        liveStatus: 'Aguardando Planilha',
+        lastSyncText: ''
+      },
       financeState: {
         subTab: 'graficos',
         selectedBaseTop: '',
@@ -1111,7 +1062,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         rowsPerPage: 50,
         liveStatus: 'Aguardando Planilha',
         lastSyncText: '',
-        encryptedWarning: ''
+        encryptedWarning: '',
+        calMonth: '',
+        calMode: 'mensal'
       },
       settings: { ...DEFAULT_SETTINGS },
       filters: {
@@ -1208,7 +1161,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       updateStatusBadges(online, label) {
         const sbBadge = document.getElementById('sidebarCloudBadge');
         if (sbBadge) {
-          const activeCloud = online && !AppState.isOfflineMode && AppState.currentUser;
+          const activeCloud = online && !AppState.isOfflineMode;
           sbBadge.innerHTML = activeCloud
             ? `<span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span> Supabase Online`
             : `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> IndexedDB Local`;
@@ -1252,7 +1205,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       async pushImportToCloud({ vehicles, maintenance, snapshots, availability, auditLogs, importRecord }) {
-        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        if (!this.isConnected || !this.client || AppState.isOfflineMode) return false;
         try {
           UI.toast('Sincronizando dados com o banco online Supabase...', 'info');
 
@@ -1341,7 +1294,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       async pullAllFromCloud() {
-        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        if (!this.isConnected || !this.client || AppState.isOfflineMode) return false;
         try {
           const queryAll = Promise.allSettled([
             this.client.from('vehicles').select('*').limit(2000),
@@ -1473,7 +1426,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       async syncSlaDataToCloud({ occurrences = null, reservations = null, glosas = null, alerts = null } = {}) {
-        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        if (!this.isConnected || !this.client || AppState.isOfflineMode) return false;
         try {
           if (Array.isArray(occurrences) && occurrences.length > 0) {
             await this.upsertChunks('sla_occurrences', occurrences.map(o => ({
@@ -1524,7 +1477,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       async pushFinanceToCloud(records) {
-        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return false;
+        if (!this.isConnected || !this.client || AppState.isOfflineMode) return false;
         try {
           if (!records || records.length === 0) return true;
           // Limpa registros anteriores e insere a base financeira atualizada
@@ -1553,7 +1506,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       async saveSettingsOnline(settingsObj) {
-        if (!this.isConnected || !this.client || AppState.isOfflineMode || !AppState.currentUser) return;
+        if (!this.isConnected || !this.client || AppState.isOfflineMode) return;
         try {
           await this.client.from('app_settings').upsert({
             key: 'main',
@@ -1572,171 +1525,37 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         }
         await Importer.autoLoadFromRepository('', { checkUpdates: false });
         await FinanceImporter.autoLoadFromRepository('', { checkUpdates: false });
+        await ChecklistImporter.autoLoadFromRepository('', { checkUpdates: false });
         await App.reloadFromDB();
         UI.toast('Painel sincronizado com os dados mais recentes!', 'success');
       }
     };
 
     /* =========================================================================
-     * 3.6 SERVIÇO DE AUTENTICAÇÃO CORPORATIVA (TELA DE LOGIN)
+     * 3.6 SERVIÇO DE ACESSO DIRETO (SEM NECESSIDADE DE LOGIN)
      * ========================================================================= */
-    const ADMIN_EMAIL = 'alexsander.miranda@delunatransportes.com.br';
-
     const AuthService = {
       isAdmin() {
-        const email = (AppState.currentUser?.email || '').trim().toLowerCase();
-        return email === ADMIN_EMAIL;
+        return true;
       },
 
       applyRolePermissions() {
-        const isAdmin = this.isAdmin();
         const cfgBtn = document.getElementById('navConfigBtn');
-        if (cfgBtn) {
-          cfgBtn.classList.toggle('hidden', !isAdmin);
-        }
+        if (cfgBtn) cfgBtn.classList.remove('hidden');
         document.querySelectorAll('.admin-only-btn').forEach(el => {
-          el.classList.toggle('hidden', !isAdmin);
+          el.classList.remove('hidden');
         });
-        if (!isAdmin && AppState.currentPage === 'configuracoes') {
-          AppState.currentPage = 'dashboard';
-          document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === 'dashboard'));
-        }
       },
 
-      switchAuthTab(mode) {
-        AppState.authMode = mode;
-        const btnIn = document.getElementById('tabLoginSignIn');
-        const btnUp = document.getElementById('tabLoginSignUp');
-        const submitText = document.querySelector('#authSubmitBtn span');
-        this.clearFeedback();
-
-        if (mode === 'signin') {
-          btnIn.className = 'py-3 bg-white text-[#043927] border-b-2 border-[#043927]';
-          btnUp.className = 'py-3 text-[#4A635B] hover:text-[#043927]';
-          submitText.textContent = 'Acessar Painel Online';
-        } else {
-          btnUp.className = 'py-3 bg-white text-[#043927] border-b-2 border-[#043927]';
-          btnIn.className = 'py-3 text-[#4A635B] hover:text-[#043927]';
-          submitText.textContent = 'Cadastrar Novo Usuário';
+      async enterDirectMode() {
+        AppState.currentUser = { email: 'Coordenação de Frota & BI' };
+        AppState.isOfflineMode = !CloudSync.isConnected;
+        const emailEl = document.getElementById('topbarUserEmail');
+        if (emailEl) {
+          emailEl.textContent = CloudSync.isConnected ? 'Acesso Direto • Online' : 'Acesso Direto • Local';
         }
-      },
-
-      showFeedback(msg, type = 'error') {
-        const box = document.getElementById('authFeedbackBox');
-        box.textContent = msg;
-        box.className = type === 'success'
-          ? 'p-3 rounded-lg text-xs font-medium bg-emerald-50 text-[#059669] border border-emerald-200'
-          : 'p-3 rounded-lg text-xs font-medium bg-red-50 text-[#DC2626] border border-red-200';
-        box.classList.remove('hidden');
-      },
-
-      clearFeedback() {
-        document.getElementById('authFeedbackBox')?.classList.add('hidden');
-      },
-
-      async handleSubmit(e) {
-        e.preventDefault();
-        this.clearFeedback();
-
-        if (!CloudSync.isConnected || !CloudSync.client) {
-          return this.showFeedback('Serviço de autenticação online indisponível no momento. Verifique sua conexão ou clique em "Acessar em Modo Local".');
-        }
-
-        const email = document.getElementById('authEmail').value.trim();
-        const password = document.getElementById('authPassword').value;
-        const btn = document.getElementById('authSubmitBtn');
-        btn.disabled = true;
-
-        try {
-          if (AppState.authMode === 'signin') {
-            const { data, error } = await CloudSync.client.auth.signInWithPassword({ email, password });
-            if (error) throw error;
-            await this.onAuthenticated(data.user);
-          } else {
-            const { data, error } = await CloudSync.client.auth.signUp({ email, password });
-            if (error) throw error;
-            if (data.session) {
-              await this.onAuthenticated(data.user);
-            } else {
-              this.showFeedback('Conta criada! Verifique seu e-mail para confirmar o cadastro e depois faça login.', 'success');
-              this.switchAuthTab('signin');
-            }
-          }
-        } catch (err) {
-          this.showFeedback(err.message || 'Falha na autenticação. Verifique suas credenciais.');
-        } finally {
-          btn.disabled = false;
-        }
-      },
-
-      async handleResetPassword() {
-        this.clearFeedback();
-        if (!CloudSync.isConnected || !CloudSync.client) {
-          return this.showFeedback('Serviço de recuperação de senha indisponível no momento.');
-        }
-        const email = document.getElementById('authEmail').value.trim();
-        if (!email) {
-          return this.showFeedback('Digite seu e-mail no campo acima para receber o link de redefinição de senha.');
-        }
-        try {
-          const { error } = await CloudSync.client.auth.resetPasswordForEmail(email);
-          if (error) throw error;
-          this.showFeedback('E-mail de redefinição de senha enviado para ' + email, 'success');
-        } catch (err) {
-          this.showFeedback(err.message);
-        }
-      },
-
-      async onAuthenticated(user) {
-        AppState.currentUser = user;
-        AppState.isOfflineMode = false;
-        document.getElementById('loginScreen').classList.add('hidden');
-        document.getElementById('appShell').classList.remove('hidden');
-        document.getElementById('topbarUserEmail').textContent = user?.email || 'Usuário Online';
         AuthService.applyRolePermissions();
-        CloudSync.updateStatusBadges(true, 'Nuvem Supabase Online');
-        lucide.createIcons();
-
-        try {
-          await App.reloadFromDB({ skipRender: true });
-          if (AppState.vehicles.length > 0) {
-            App.updateShell();
-            App.renderCurrentPage();
-          } else {
-            Pages.renderLoadingState('Carregando dados da frota...');
-          }
-
-          const hadLocalData = AppState.vehicles.length > 0;
-          const cloudUpdated = await CloudSync.pullAllFromCloud();
-          if (cloudUpdated) {
-            await App.reloadFromDB({ skipRender: !hadLocalData });
-          }
-
-          // Revalida planilhas do repositório sem bloquear caso não haja alteração
-          const [fOk, finOk] = await Promise.all([
-            Importer.autoLoadFromRepository('', { checkUpdates: true }),
-            FinanceImporter.autoLoadFromRepository('', { checkUpdates: true })
-          ]);
-          if (fOk || finOk || !hadLocalData) {
-            await App.reloadFromDB({ skipRender: true });
-          }
-        } catch (err) {
-          console.error('Erro na sincronização inicial:', err);
-          UI.toast('Aviso na sincronização: ' + (err.message || 'verifique sua conexão.'), 'error');
-        } finally {
-          App.updateShell();
-          App.renderCurrentPage();
-        }
-      },
-
-      async enterOfflineMode() {
-        AppState.currentUser = null;
-        AppState.isOfflineMode = true;
-        document.getElementById('loginScreen').classList.add('hidden');
-        document.getElementById('appShell').classList.remove('hidden');
-        document.getElementById('topbarUserEmail').textContent = 'Modo Local (Offline)';
-        AuthService.applyRolePermissions();
-        CloudSync.updateStatusBadges(false, 'IndexedDB Local');
+        CloudSync.updateStatusBadges(CloudSync.isConnected, CloudSync.isConnected ? 'Supabase Online' : 'IndexedDB Local');
         lucide.createIcons();
 
         try {
@@ -1746,35 +1565,31 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             App.updateShell();
             App.renderCurrentPage();
           } else {
-            Pages.renderLoadingState('Carregando dados locais...');
+            Pages.renderLoadingState('Carregando dados da frota...');
           }
 
-          const [fOk, finOk] = await Promise.all([
+          if (CloudSync.isConnected) {
+            const cloudUpdated = await CloudSync.pullAllFromCloud();
+            if (cloudUpdated) {
+              await App.reloadFromDB({ skipRender: !hadLocalData });
+            }
+          }
+
+          const [fOk, finOk, chkOk] = await Promise.all([
             Importer.autoLoadFromRepository('', { checkUpdates: true }),
-            FinanceImporter.autoLoadFromRepository('', { checkUpdates: true })
+            FinanceImporter.autoLoadFromRepository('', { checkUpdates: true }),
+            ChecklistImporter.autoLoadFromRepository('', { checkUpdates: true })
           ]);
-          if (fOk || finOk || !hadLocalData) {
+          if (fOk || finOk || chkOk || !hadLocalData) {
             await App.reloadFromDB({ skipRender: true });
           }
-          UI.toast('Conectado em Modo Local (IndexedDB).', 'info');
         } catch (err) {
-          console.error('Erro ao carregar modo local:', err);
+          console.error('Erro na carga inicial:', err);
+          UI.toast('Aviso ao carregar dados: ' + (err.message || 'verifique sua conexão.'), 'error');
         } finally {
           App.updateShell();
           App.renderCurrentPage();
         }
-      },
-
-      async logout() {
-        if (CloudSync.client && AppState.currentUser) {
-          await CloudSync.client.auth.signOut();
-        }
-        AppState.currentUser = null;
-        AppState.isOfflineMode = false;
-        AuthService.applyRolePermissions();
-        document.getElementById('appShell').classList.add('hidden');
-        document.getElementById('loginScreen').classList.remove('hidden');
-        lucide.createIcons();
       }
     };
 
@@ -2798,6 +2613,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             if (category === 'finance') {
               return /(pagamento|controle|financeiro|custo)/.test(n);
             }
+            if (category === 'checklist') {
+              return /(checklist|aderencia)/.test(n);
+            }
             return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
           });
 
@@ -3638,6 +3456,175 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           CloudSync.pushFinanceToCloud(newRecords).catch(err => console.warn('Sync financeiro background:', err));
         }
         return newRecords.length;
+      }
+    };
+
+
+    /* =========================================================================
+     * 6.6 MOTOR DE CHECKLISTS — ADERÊNCIA & INCONFORMIDADES (EXCEL & REPOSITÓRIO)
+     * ========================================================================= */
+    const ChecklistImporter = {
+      getRepoCandidateFiles() {
+        const custom = (localStorage.getItem('deluna_chk_repo_xlsx_path') || '').trim();
+        const defaults = [
+          'Relatorio_Acompanhamento_Checklists.xlsx',
+          'Relatorio Acompanhamento Checklists.xlsx',
+          'relatorio_acompanhamento_checklists.xlsx',
+          'checklists.xlsx'
+        ];
+        return [...new Set([custom, ...defaults].filter(Boolean))];
+      },
+
+      triggerUpload() {
+        const inp = document.getElementById('checklistFileInput');
+        if (!inp) return;
+        inp.value = '';
+        inp.click();
+      },
+
+      async autoLoadFromRepository(customFileName = '', { checkUpdates = false } = {}) {
+        if (customFileName) {
+          localStorage.setItem('deluna_chk_repo_xlsx_path', customFileName.trim());
+        }
+        const candidates = customFileName
+          ? [customFileName.trim(), ...this.getRepoCandidateFiles()]
+          : this.getRepoCandidateFiles();
+
+        const found = await Importer.fetchExcelFromCandidates(candidates, 'checklist');
+        if (!found) return false;
+
+        const { buf, fname } = found;
+        const sig = Utils.computeBufferSignature(buf, fname);
+        const prevSig = localStorage.getItem('deluna_chk_repo_sig') || '';
+        if (checkUpdates && AppState.checklists.length > 0 && sig === prevSig) {
+          AppState.checklistUI.liveStatus = 'Repositório Sincronizado';
+          return true;
+        }
+
+        const res = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
+        if (res.chkCount > 0) {
+          localStorage.setItem('deluna_chk_repo_sig', sig);
+          localStorage.setItem('deluna_chk_repo_xlsx_path', fname);
+          UI.toast(`Checklists "${fname}" atualizados (${res.chkCount} registros, ${res.incCount} inconformidades)!`, 'success');
+          return true;
+        }
+        return false;
+      },
+
+      async handleManualFile(file) {
+        if (!file) return;
+        try {
+          UI.toast('Processando planilha de Checklists...', 'info');
+          const buf = await file.arrayBuffer();
+          const res = await this.processBuffer(buf, file.name, { silent: false, sourceLabel: 'Upload Manual' });
+          if (res.chkCount > 0) {
+            UI.toast(`Planilha "${file.name}" importada (${res.chkCount} checklists, ${res.incCount} inconformidades)!`, 'success');
+          }
+        } catch (err) {
+          UI.showErrorModal('Erro na Planilha de Checklists', err.message);
+        }
+      },
+
+      async processBuffer(arrayBuffer, fileName = 'Relatorio_Acompanhamento_Checklists.xlsx', { silent = false, sourceLabel = 'Importação' } = {}) {
+        const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+        const chkSheet = Importer.findSheet(wb, 'base_checklists') || Importer.findSheet(wb, 'base checklists') || Importer.findSheet(wb, 'checklists');
+        const incSheet = Importer.findSheet(wb, 'base_inconformidades') || Importer.findSheet(wb, 'base inconformidades') || Importer.findSheet(wb, 'inconformidades');
+
+        if (!chkSheet) {
+          if (!silent) UI.showErrorModal('Aba Ausente', 'Não foi possível localizar a aba "Base_Checklists" na planilha.');
+          return { chkCount: 0, incCount: 0 };
+        }
+
+        const rawChk = XLSX.utils.sheet_to_json(chkSheet, { defval: '' });
+        const parsedChk = [];
+        rawChk.forEach((row, idx) => {
+          const get = (...keys) => {
+            for (const k of keys) {
+              for (const rk of Object.keys(row)) {
+                if (Utils.normalizeKey(rk) === k) return row[rk];
+              }
+            }
+            return '';
+          };
+          const placa = Utils.normalizePlate(get('placa'));
+          const rawData = get('data', 'datadia');
+          const dt = Utils.parseDateSafe(rawData);
+          if (!placa && !dt) return;
+          const qtdInc = Number(get('qtdinconformidades')) || 0;
+          const confRaw = get('conformidade');
+          const confPct = (confRaw !== '' && !isNaN(Number(confRaw))) ? Number(confRaw) : null;
+          parsedChk.push({
+            id: `CHK_${idx}_${placa}_${dt?.iso || 'ND'}`,
+            template: String(get('template') || '').trim(),
+            contexto: String(get('contexto') || 'Outros').trim() || 'Outros',
+            placa: placa || '—',
+            embarcador: String(get('embarcador') || '').trim() || 'Não informado',
+            base: String(get('unidadeoperacional', 'base') || 'Sem Base').trim() || 'Sem Base',
+            motorista: String(get('motoristadoveiculo', 'motorista') || '').trim() || 'Não informado',
+            preenchidoPor: String(get('preenchidopor', 'auditor') || '').trim() || 'Não informado',
+            dataISO: dt?.iso || '',
+            status: String(get('status') || '').trim() || 'Concluído',
+            ultimoKm: String(get('ultimokm') || '').trim(),
+            qtdInconformidades: qtdInc,
+            temInconf: qtdInc > 0,
+            conformidadePct: confPct,
+            planoAcao: String(get('planodeacao') || '').trim(),
+            localizacaoNegada: String(get('localizacaonegada') || '').trim(),
+            divergenciaVinculo: String(get('divergenciadevinculo') || '').trim()
+          });
+        });
+
+        const parsedInc = [];
+        if (incSheet) {
+          const rawInc = XLSX.utils.sheet_to_json(incSheet, { defval: '' });
+          rawInc.forEach((row, idx) => {
+            const get = (...keys) => {
+              for (const k of keys) {
+                for (const rk of Object.keys(row)) {
+                  if (Utils.normalizeKey(rk) === k) return row[rk];
+                }
+              }
+              return '';
+            };
+            const placa = Utils.normalizePlate(get('placa'));
+            const item = String(get('itemdainconformidade', 'item') || '').trim();
+            if (!placa && !item) return;
+            const dt = Utils.parseDateSafe(get('data'));
+            parsedInc.push({
+              id: `INC_${idx}_${placa}_${dt?.iso || 'ND'}`,
+              template: String(get('template') || '').trim(),
+              contexto: String(get('contexto') || 'Outros').trim() || 'Outros',
+              placa: placa || '—',
+              embarcador: String(get('embarcador') || '').trim() || 'Não informado',
+              base: String(get('unidadeoperacional', 'base') || 'Sem Base').trim() || 'Sem Base',
+              motorista: String(get('motoristadoveiculo', 'motorista') || '').trim() || 'Não informado',
+              preenchidoPor: String(get('preenchidopor') || '').trim() || 'Não informado',
+              dataISO: dt?.iso || '',
+              status: String(get('status') || '').trim(),
+              ultimoKm: String(get('ultimokm') || '').trim(),
+              item: item || 'Não especificado',
+              observacao: String(get('observacao') || '').trim(),
+              fotoLink: String(get('fotolink', 'foto') || '').trim(),
+              planoAcao: String(get('planodeacao') || '').trim(),
+              grupoServico: String(get('grupodeservico', 'grupo') || 'Outros').trim() || 'Outros'
+            });
+          });
+        }
+
+        await repo.clearStore('checklists');
+        await repo.bulkPut('checklists', parsedChk);
+        await repo.clearStore('checklistInconformidades');
+        await repo.bulkPut('checklistInconformidades', parsedInc);
+
+        AppState.checklists = parsedChk;
+        AppState.checklistInconformidades = parsedInc;
+        const hora = new Date().toLocaleTimeString('pt-BR');
+        AppState.checklistUI.liveStatus = sourceLabel;
+        AppState.checklistUI.lastSyncText = `${sourceLabel} (${fileName}) às ${hora}`;
+
+        App.updateShell();
+        if (AppState.currentPage === 'checklists') App.renderCurrentPage();
+        return { chkCount: parsedChk.length, incCount: parsedInc.length };
       }
     };
 
@@ -5579,6 +5566,68 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const endIdx = fs.rowsPerPage === 'all' ? totalItems : Math.min(startIdx + perPage, totalItems);
         const pagedItems = filteredRows.slice(startIdx, endIdx);
 
+        // Cálculos Executivos 360° (Iceberg, Termômetro Calendário, DNA do Custo, Concentração 80/20 e Dinheiro Parado)
+        const mesesValidFin = Object.keys(mesMap).filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+        if (!fs.calMonth || !mesesValidFin.includes(fs.calMonth)) {
+          fs.calMonth = mesesValidFin[mesesValidFin.length - 1] || '';
+        }
+        const daySpendMap = {};
+        let maxDaySpend = 1;
+        baseFiltrada.forEach(r => {
+          const p = Utils.parseDateSafe(r.data);
+          if (p && p.iso.slice(0, 7) === fs.calMonth) {
+            const dNum = parseInt(p.iso.slice(8, 10), 10);
+            daySpendMap[dNum] = (daySpendMap[dNum] || 0) + (Number(r.valor) || 0);
+            if (daySpendMap[dNum] > maxDaySpend) maxDaySpend = daySpendMap[dNum];
+          }
+        });
+
+        const openOSAll = AppState.maintenance.filter(o => Analytics.isOSOpen(o));
+        const valAgAprov = openOSAll.filter(o => Utils.normalizeStr(o.statusOrcamento + ' ' + o.status).includes('aguardando aprovacao')).reduce((a, o) => a + (o.custoEstimado || o.custoAprovado || 0), 0);
+        const valAgOrc = openOSAll.filter(o => Utils.normalizeStr(o.statusOrcamento + ' ' + o.status).includes('aguardando orcamento')).reduce((a, o) => a + (o.custoEstimado || 0), 0);
+        const valSemPrev = openOSAll.filter(o => !o.previsaoSaida).reduce((a, o) => a + (o.custoEstimado || o.custoAprovado || 0), 0);
+        const totalTravadoOS = openOSAll.reduce((a, o) => a + (o.custoEstimado || o.custoAprovado || 0), 0);
+        const diasIndispOS = openOSAll.reduce((a, o) => a + (Analytics.getDiasOficina(o, state.refDate) || 0), 0);
+
+        const corrValFin = Object.entries(servicoMap).reduce((acc, [k, v]) => Utils.normalizeStr(k).includes('corret') ? acc + v : acc, 0);
+        const pesoCorretivaPct = totalGasto > 0 ? ((corrValFin / totalGasto) * 100) : 0;
+        const custoMedioLanc = baseFiltrada.length > 0 ? (totalGasto / baseFiltrada.length) : 0;
+
+        // Concentração 80/20 por Placa
+        const spendByPlate = {};
+        baseFiltrada.forEach(r => {
+          if (r.placa && r.placa !== '-' && r.placa !== 'VÁRIAS' && r.placa !== 'VARIAS') {
+            spendByPlate[r.placa] = (spendByPlate[r.placa] || 0) + (Number(r.valor) || 0);
+          }
+        });
+        const sortedPlatesSpend = Object.values(spendByPlate).sort((a, b) => b - a);
+        const top20Count = Math.max(1, Math.ceil(sortedPlatesSpend.length * 0.2));
+        const top20Sum = sortedPlatesSpend.slice(0, top20Count).reduce((a, b) => a + b, 0);
+        const totalPlateSpend = sortedPlatesSpend.reduce((a, b) => a + b, 0);
+        const concTop20Pct = totalPlateSpend > 0 ? Math.round((top20Sum / totalPlateSpend) * 100) : 0;
+
+        const dnaServicos = Object.entries(servicoMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        const dnaColors = ['#043927', '#065F46', '#0F4C5C', '#D97706', '#DC2626', '#64748B'];
+
+        // Monta grade do calendário do mês selecionado
+        let calCellsHTML = '';
+        if (fs.calMonth) {
+          const [cy, cm] = fs.calMonth.split('-').map(Number);
+          const firstDow = (new Date(cy, cm - 1, 1).getDay() + 6) % 7;
+          const daysInMonth = new Date(cy, cm, 0).getDate();
+          for (let i = 0; i < firstDow; i++) calCellsHTML += `<div class="h-11 rounded bg-[#F4F7F6]/40"></div>`;
+          for (let d = 1; d <= daysInMonth; d++) {
+            const v = daySpendMap[d] || 0;
+            const intensity = v > 0 ? Math.min(1, 0.22 + (v / maxDaySpend) * 0.78) : 0;
+            const cellStyle = v > 0 ? `style="background-color: rgba(4, 57, 39, ${intensity.toFixed(2)}); color: #fff;"` : '';
+            const valFmt = v >= 1000 ? `${(v / 1000).toFixed(1)}k` : (v > 0 ? v.toFixed(0) : '—');
+            calCellsHTML += `<div class="h-11 rounded p-1 flex flex-col justify-between text-[10px] border border-[#DCE5E2]/60 ${v === 0 ? 'bg-[#F4F7F6] text-slate-400' : ''}" ${cellStyle} title="Dia ${d}: ${Utils.formatCurrency(v)}">
+              <span class="opacity-80 font-semibold">${d}</span>
+              <span class="font-bold text-right truncate">${valFmt}</span>
+            </div>`;
+          }
+        }
+
         const chartFilterLabels = {
           servico: 'Tipo de Serviço',
           fornecedor: 'Fornecedor',
@@ -5692,31 +5741,138 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
             ` : ''}
 
-            <!-- 4 KPIs Financeiros -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <!-- 5 KPIs Executivos Financeiro 360° -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 mb-6">
               <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] p-4 shadow-xs">
                 <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Total de Gastos</div>
-                <div class="text-2xl font-extrabold text-[#043927] mt-1">${Utils.formatCurrency(totalGasto)}</div>
-                <div class="text-[11px] text-[#059669] font-semibold mt-1">${baseFiltrada.length.toLocaleString('pt-BR')} lançamentos auditados</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#043927] mt-1">${Utils.formatCurrency(totalGasto)}</div>
+                <div class="text-[11px] text-[#059669] font-semibold mt-1">${baseFiltrada.length.toLocaleString('pt-BR')} lançamentos</div>
               </div>
               <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] p-4 shadow-xs">
-                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Placas Atendidas</div>
-                <div class="text-2xl font-extrabold text-[#059669] mt-1">${placasSet.size} Placas</div>
-                <div class="text-[11px] text-[#6B7280] mt-1">Média: ${Utils.formatCurrency(mediaPlaca)} / placa</div>
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Custo por Placa</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#059669] mt-1">${Utils.formatCurrency(mediaPlaca)}</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">${placasSet.size} placas atendidas</div>
               </div>
               <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] p-4 shadow-xs">
-                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Fornecedores Ativos</div>
-                <div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${fornecedoresSet.size} Fornecedores</div>
-                <div class="text-[11px] text-[#6B7280] mt-1">Rede credenciada</div>
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Custo Médio / Lanç.</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#0F4C5C] mt-1">${Utils.formatCurrency(custoMedioLanc)}</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">${fornecedoresSet.size} fornecedores</div>
               </div>
               <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] p-4 shadow-xs">
-                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Locação &amp; Combustível</div>
-                <div class="text-2xl font-extrabold text-[#D97706] mt-1">${percTop}%</div>
-                <div class="text-[11px] text-[#6B7280] mt-1">${Utils.formatCurrency(locCombVal)} concentrados</div>
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Peso da Corretiva</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#D97706] mt-1">${pesoCorretivaPct.toFixed(1)}%</div>
+                <div class="h-1.5 bg-[#E5EBE8] rounded-full overflow-hidden mt-1.5"><div class="h-full bg-[#D97706]" style="width:${Math.min(100, Math.round(pesoCorretivaPct))}%"></div></div>
+              </div>
+              <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] p-4 shadow-xs">
+                <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Travado em OS Abertas</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#DC2626] mt-1">${Utils.formatCurrency(totalTravadoOS)}</div>
+                <div class="text-[11px] text-[#6B7280] mt-1">${openOSAll.length} OS em aberto</div>
               </div>
             </div>
 
             ${fs.subTab === 'graficos' ? `
+              <!-- Bloco Executivo 360°: Iceberg do Custo + Termômetro Calendário + DNA do Custo -->
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-5">
+                <div class="lg:col-span-4 bg-[#043927] text-white rounded-xl p-5 shadow-sm flex flex-col justify-between">
+                  <div>
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Iceberg do Custo</div>
+                    <h3 class="text-sm font-bold text-white mt-0.5">O que vira nota × o que a operação paga</h3>
+                    <div class="mt-4 pb-4 border-b border-white/15">
+                      <div class="text-[11px] text-emerald-200/80">Faturado (Planilha Financeira)</div>
+                      <div class="text-3xl font-extrabold mt-0.5">${Utils.formatCurrency(totalGasto)}</div>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-3 mt-4 text-xs">
+                    <div class="p-2.5 rounded-lg bg-white/10">
+                      <div class="text-[10px] text-emerald-200">Travado em OS Abertas</div>
+                      <div class="font-extrabold text-sm mt-0.5">${Utils.formatCurrency(totalTravadoOS)}</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-white/10">
+                      <div class="text-[10px] text-emerald-200">Aguard. Aprovação</div>
+                      <div class="font-extrabold text-sm mt-0.5">${Utils.formatCurrency(valAgAprov)}</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-white/10">
+                      <div class="text-[10px] text-emerald-200">Dias Indisp. (OS)</div>
+                      <div class="font-extrabold text-sm mt-0.5">${Utils.formatNumber(diasIndispOS)} d</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-white/10">
+                      <div class="text-[10px] text-emerald-200">Locação &amp; Combust.</div>
+                      <div class="font-extrabold text-sm mt-0.5">${percTop}%</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="lg:col-span-4 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="flex items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h3 class="text-sm font-bold text-[#043927]">Termômetro de Custo</h3>
+                      <p class="text-[11px] text-[#6B7280]">Intensidade de gastos por dia do mês</p>
+                    </div>
+                    <select onchange="AppState.financeState.calMonth=this.value; App.renderCurrentPage();" class="px-2 py-1 text-xs font-bold rounded bg-[#F4F7F6] border border-[#DCE5E2] text-[#043927]">
+                      ${mesesValidFin.map(m => `<option value="${m}" ${fs.calMonth===m?'selected':''}>${m}</option>`).join('') || '<option value="">Sem mês</option>'}
+                    </select>
+                  </div>
+                  <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#6B7280] mb-1">
+                    <span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span>
+                  </div>
+                  <div class="grid grid-cols-7 gap-1">${calCellsHTML || '<div class="col-span-7 p-6 text-center text-xs text-[#6B7280]">Sem datas válidas no mês.</div>'}</div>
+                </div>
+
+                <div class="lg:col-span-4 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <h3 class="text-sm font-bold text-[#043927]">DNA do Custo</h3>
+                    <p class="text-[11px] text-[#6B7280] mb-3">Participação dos principais tipos de serviço (clique para filtrar)</p>
+                    <div class="grid grid-cols-2 gap-2">
+                      ${dnaServicos.map(([serv, val], idx) => {
+                        const pct = totalGasto > 0 ? ((val / totalGasto) * 100).toFixed(1) : '0.0';
+                        return `<div onclick="Pages.onFinanceChartClick('servico', '${Utils.escapeHTML(serv)}')" class="p-3 rounded-lg text-white cursor-pointer hover:opacity-90 transition flex flex-col justify-between min-h-[74px]" style="background-color:${dnaColors[idx % dnaColors.length]}">
+                          <span class="text-[10px] font-semibold opacity-90 truncate" title="${Utils.escapeHTML(serv)}">${Utils.escapeHTML(serv)}</span>
+                          <div class="flex items-end justify-between mt-1">
+                            <span class="text-lg font-extrabold leading-none">${pct}%</span>
+                            <span class="text-[10px] opacity-90">${Utils.formatCurrency(val)}</span>
+                          </div>
+                        </div>`;
+                      }).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Linha de Insights: Concentração 80/20 + Dinheiro Parado no Caminho -->
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs flex items-center justify-between gap-4">
+                  <div>
+                    <span class="text-[10px] font-bold uppercase text-[#6B7280]">Concentração de Custos (Regra 80/20)</span>
+                    <div class="text-3xl font-extrabold text-[#043927] mt-1">${concTop20Pct}% <span class="text-xs font-medium text-[#6B7280]">do custo em placas</span></div>
+                    <p class="text-xs text-[#6B7280] mt-1">Está concentrado em apenas <strong>20% das placas</strong> (${top20Count} de ${sortedPlatesSpend.length} placas com lançamentos).</p>
+                  </div>
+                  <div class="w-16 h-16 rounded-2xl bg-[#043927]/10 text-[#043927] flex items-center justify-center shrink-0">
+                    <i data-lucide="pie-chart" class="w-8 h-8"></i>
+                  </div>
+                </div>
+
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                  <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-sm font-bold text-[#043927]">Dinheiro Parado no Caminho (Gargalos de OS)</h3>
+                    <span class="text-xs font-bold text-[#DC2626]">${Utils.formatCurrency(totalTravadoOS)}</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2 text-xs">
+                    <div class="p-2.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="text-[10px] font-semibold text-[#6B7280]">1. Ag. Aprovação</div>
+                      <div class="font-bold text-[#D97706] mt-0.5">${Utils.formatCurrency(valAgAprov)}</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="text-[10px] font-semibold text-[#6B7280]">2. Ag. Orçamento</div>
+                      <div class="font-bold text-[#0F4C5C] mt-0.5">${Utils.formatCurrency(valAgOrc)}</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="text-[10px] font-semibold text-[#6B7280]">3. Sem Previsão</div>
+                      <div class="font-bold text-[#DC2626] mt-0.5">${Utils.formatCurrency(valSemPrev)}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-white border border-[#DCE5E2] text-xs text-[#4A635B] flex items-center gap-2">
                 <i data-lucide="mouse-pointer-click" class="w-4 h-4 text-[#043927]"></i>
                 <span><strong>Cross-Filtering Interativo:</strong> Clique em qualquer ponto, fatia ou barra dos gráficos abaixo para isolar os lançamentos correspondentes na tabela.</span>
@@ -6145,6 +6301,440 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         link.download = `DeLUNA_Financeiro_Frota_${Utils.todayISO()}.csv`;
         link.click();
         UI.toast('CSV financeiro exportado!', 'success');
+      },
+
+      // 12. GESTÃO DE CHECKLISTS & ADERÊNCIA DA FROTA
+      setChecklistUI(key, val) {
+        AppState.checklistUI[key] = val;
+        App.renderCurrentPage();
+      },
+      resetChecklistFilters() {
+        AppState.checklistUI.base = '';
+        AppState.checklistUI.embarcador = '';
+        AppState.checklistUI.contexto = '';
+        AppState.checklistUI.dateFrom = '';
+        AppState.checklistUI.dateTo = '';
+        AppState.checklistUI.grupo = '';
+        AppState.checklistUI.search = '';
+        App.renderCurrentPage();
+      },
+      async syncChecklistRepoNow() {
+        const inp = document.getElementById('chkRepoFileInput');
+        const fname = inp ? inp.value.trim() : '';
+        UI.toast('Verificando planilha de Checklists no repositório...', 'info');
+        const ok = await ChecklistImporter.autoLoadFromRepository(fname, { checkUpdates: false });
+        if (!ok) UI.toast('Planilha de Checklists não localizada no repositório. Faça upload manual.', 'error');
+        App.updateShell();
+        App.renderCurrentPage();
+      },
+      openChecklistPhotoModal(url, placa, item, obs) {
+        const body = `
+          <div class="space-y-3 text-xs">
+            <div class="p-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+              <div><strong class="text-[#043927]">Placa:</strong> ${Utils.escapeHTML(placa)} • <strong>Item:</strong> ${Utils.escapeHTML(item)}</div>
+              ${obs ? `<div class="mt-1 text-slate-600"><strong>Observação:</strong> ${Utils.escapeHTML(obs)}</div>` : ''}
+            </div>
+            <div class="flex justify-center bg-slate-900 rounded-xl p-2">
+              <img src="${Utils.escapeHTML(url)}" alt="Evidência ${Utils.escapeHTML(placa)}" class="max-h-[60vh] rounded-lg object-contain" />
+            </div>
+            <div class="text-right"><a href="${Utils.escapeHTML(url)}" target="_blank" rel="noopener noreferrer" class="text-[#043927] font-semibold hover:underline">Abrir imagem em nova aba ↗</a></div>
+          </div>
+        `;
+        UI.openModal(`Evidência Fotográfica — ${placa}`, item, body);
+      },
+
+      renderChecklists(state) {
+        const allChk = AppState.checklists || [];
+        const allInc = AppState.checklistInconformidades || [];
+        const cui = AppState.checklistUI;
+        const savedRepo = localStorage.getItem('deluna_chk_repo_xlsx_path') || 'Relatorio_Acompanhamento_Checklists.xlsx';
+
+        if (allChk.length === 0) {
+          document.getElementById('mainContent').innerHTML = `
+            <div class="max-w-2xl mx-auto mt-8 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
+              <div class="w-14 h-14 mx-auto rounded-2xl bg-[#043927]/10 text-[#043927] flex items-center justify-center mb-4">
+                <i data-lucide="clipboard-check" class="w-7 h-7"></i>
+              </div>
+              <h1 class="text-xl font-bold text-[#043927]">Gestão de Checklists &amp; Aderência da Frota</h1>
+              <p class="text-xs sm:text-sm text-[#6B7280] mt-2">
+                Importe a planilha <strong class="text-[#065F46]">Relatorio_Acompanhamento_Checklists.xlsx</strong> (com as abas <code>Base_Checklists</code> e <code>Base_Inconformidades</code>) ou carregue automaticamente do repositório.
+              </p>
+              <div class="mt-5 flex flex-wrap justify-center gap-2.5">
+                <button onclick="ChecklistImporter.triggerUpload()" class="px-5 py-2.5 bg-[#043927] hover:bg-[#065F46] text-white text-xs font-semibold rounded-lg transition cursor-pointer">Importar Planilha de Checklists (.xlsx)</button>
+              </div>
+              <div class="mt-5 p-4 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2] text-left">
+                <label class="block text-xs font-bold text-[#043927] mb-1.5">Arquivo de Checklists no Repositório:</label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input id="chkRepoFileInput" type="text" value="${Utils.escapeHTML(savedRepo)}" class="flex-1 px-3 py-2 text-xs rounded-lg bg-white border border-[#DCE5E2] text-slate-800" />
+                  <button onclick="Pages.syncChecklistRepoNow()" class="px-4 py-2 bg-[#065F46] hover:bg-[#043927] text-white text-xs font-semibold rounded-lg transition cursor-pointer">Carregar do Repositório</button>
+                </div>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        const basesOpt = [...new Set(allChk.map(c => c.base).filter(Boolean))].sort();
+        const embOpt = [...new Set(allChk.map(c => c.embarcador).filter(Boolean))].sort();
+        const ctxOpt = [...new Set(allChk.map(c => c.contexto).filter(Boolean))].sort();
+        const grpOpt = [...new Set(allInc.map(i => i.grupoServico).filter(Boolean))].sort();
+
+        const filteredChk = allChk.filter(c => {
+          if (cui.base && c.base !== cui.base) return false;
+          if (cui.embarcador && c.embarcador !== cui.embarcador) return false;
+          if (cui.contexto && c.contexto !== cui.contexto) return false;
+          if (cui.dateFrom && (!c.dataISO || c.dataISO < cui.dateFrom)) return false;
+          if (cui.dateTo && (!c.dataISO || c.dataISO > cui.dateTo)) return false;
+          return true;
+        });
+
+        const qSearch = Utils.normalizeStr(cui.search);
+        const filteredInc = allInc.filter(i => {
+          if (cui.base && i.base !== cui.base) return false;
+          if (cui.embarcador && i.embarcador !== cui.embarcador) return false;
+          if (cui.contexto && i.contexto !== cui.contexto) return false;
+          if (cui.dateFrom && (!i.dataISO || i.dataISO < cui.dateFrom)) return false;
+          if (cui.dateTo && (!i.dataISO || i.dataISO > cui.dateTo)) return false;
+          if (cui.grupo && i.grupoServico !== cui.grupo) return false;
+          if (qSearch && !Utils.normalizeStr(`${i.placa} ${i.item} ${i.observacao} ${i.grupoServico} ${i.base} ${i.preenchidoPor}`).includes(qSearch)) return false;
+          return true;
+        });
+
+        const activeFleetPool = AppState.vehicles.filter(v => v.ativoNaBase !== false && (!cui.base || v.unidadeOperacional === cui.base) && (!cui.embarcador || v.embarcador === cui.embarcador));
+        const uniquePlatesChk = new Set(filteredChk.map(c => c.placa).filter(p => p && p !== '—'));
+        const frotaRef = activeFleetPool.length > 0 ? activeFleetPool.length : uniquePlatesChk.size;
+        const aderenciaPct = frotaRef > 0 ? Math.min(100, (uniquePlatesChk.size / frotaRef) * 100) : 0;
+        const comInconf = filteredChk.filter(c => c.temInconf).length;
+        const pctInconf = filteredChk.length > 0 ? (comInconf / filteredChk.length) * 100 : 0;
+
+        const allFleetBases = new Set(AppState.vehicles.filter(v => v.ativoNaBase !== false).map(v => v.unidadeOperacional || 'Sem Base'));
+        const activeChkBases = new Set(filteredChk.map(c => c.base));
+        const totalBasesRef = Math.max(allFleetBases.size, basesOpt.length);
+
+        const grpCountMap = {};
+        filteredInc.forEach(i => { grpCountMap[i.grupoServico] = (grpCountMap[i.grupoServico] || 0) + 1; });
+        const grpSorted = Object.entries(grpCountMap).sort((a, b) => b[1] - a[1]);
+        const topGrpName = grpSorted[0]?.[0] || 'Sem apontamentos';
+        const topGrpPct = filteredInc.length > 0 && grpSorted[0] ? (grpSorted[0][1] / filteredInc.length) * 100 : 0;
+
+        const fleetByBase = {};
+        AppState.vehicles.filter(v => v.ativoNaBase !== false).forEach(v => {
+          const b = v.unidadeOperacional || 'Sem Base';
+          fleetByBase[b] = (fleetByBase[b] || 0) + 1;
+        });
+        const chkPlatesByBase = {};
+        filteredChk.forEach(c => {
+          if (!chkPlatesByBase[c.base]) chkPlatesByBase[c.base] = new Set();
+          if (c.placa && c.placa !== '—') chkPlatesByBase[c.base].add(c.placa);
+        });
+        const baseNamesAll = [...new Set([...Object.keys(fleetByBase), ...Object.keys(chkPlatesByBase)])].sort();
+        const baseAderencia = baseNamesAll.map(b => {
+          const tot = fleetByBase[b] || chkPlatesByBase[b]?.size || 0;
+          const ins = chkPlatesByBase[b]?.size || 0;
+          return { base: b, total: tot, insp: ins, pend: Math.max(0, tot - ins), pct: tot > 0 ? Math.min(100, (ins / tot) * 100) : 0 };
+        }).filter(x => x.total > 0).sort((a, b) => b.pct - a.pct);
+
+        let subHTML = '';
+        if (cui.subTab === 'gerencial') {
+          subHTML = `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+              <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Ramp-up Diário: Checklists &amp; Aderência Acumulada (%)</h3>
+                <div class="chart-box-sm"><canvas id="chkRampUpChart"></canvas></div>
+              </div>
+              <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Aderência por Base Operacional (%)</h3>
+                <div class="chart-box-sm"><canvas id="chkBaseAderChart"></canvas></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div class="lg:col-span-7 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Top Grupos de Inconformidade (${filteredInc.length} apontamentos)</h3>
+                <div class="chart-box-sm"><canvas id="chkGroupIncChart"></canvas></div>
+              </div>
+              <div class="lg:col-span-5 bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+                <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Bases Críticas (Mais Placas Pendentes)</div>
+                <div class="overflow-y-auto max-h-[260px]">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                      <tr><th class="px-3 py-2">Base</th><th class="px-3 py-2 text-right">Inspec.</th><th class="px-3 py-2 text-right">Pendentes</th><th class="px-3 py-2 text-right">Aderência</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#DCE5E2]">
+                      ${[...baseAderencia].sort((a,b) => b.pend - a.pend).slice(0, 12).map(b => `
+                        <tr onclick="Pages.setChecklistUI('base', '${Utils.escapeHTML(b.base)}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                          <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(b.base)}</td>
+                          <td class="px-3 py-2 text-right">${b.insp}/${b.total}</td>
+                          <td class="px-3 py-2 text-right font-bold text-[#DC2626]">${b.pend}</td>
+                          <td class="px-3 py-2 text-right font-bold ${b.pct >= 80 ? 'text-[#059669]' : 'text-[#D97706]'}">${b.pct.toFixed(1)}%</td>
+                        </tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (cui.subTab === 'contextos') {
+          const ctxByBase = {};
+          filteredChk.forEach(c => {
+            if (!ctxByBase[c.base]) ctxByBase[c.base] = { base: c.base, total: 0, Auditoria: 0, Rotina: 0, Entrada: 0, Saida: 0, Outros: 0 };
+            ctxByBase[c.base].total++;
+            const nc = Utils.normalizeStr(c.contexto);
+            if (nc.includes('auditoria')) ctxByBase[c.base].Auditoria++;
+            else if (nc.includes('rotina')) ctxByBase[c.base].Rotina++;
+            else if (nc.includes('entrada')) ctxByBase[c.base].Entrada++;
+            else if (nc.includes('saida')) ctxByBase[c.base].Saida++;
+            else ctxByBase[c.base].Outros++;
+          });
+          const ctxRows = Object.values(ctxByBase).sort((a, b) => b.total - a.total);
+          subHTML = `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs">
+              <h3 class="text-sm font-bold text-[#043927] mb-3">Distribuição de Contextos por Base (Auditoria, Rotina, Entrada e Saída de Oficina)</h3>
+              <div class="chart-box"><canvas id="chkContextStackChart"></canvas></div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="overflow-x-auto max-h-[420px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr><th class="px-3 py-2.5">Base</th><th class="px-3 py-2.5 text-right">Total</th><th class="px-3 py-2.5 text-right">Auditoria</th><th class="px-3 py-2.5 text-right">Rotina</th><th class="px-3 py-2.5 text-right">Ent. Oficina</th><th class="px-3 py-2.5 text-right">Saída Oficina</th><th class="px-3 py-2.5 text-right">Outros</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${ctxRows.map(r => `
+                      <tr class="hover:bg-[#F4F7F6]">
+                        <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(r.base)}</td>
+                        <td class="px-3 py-2 text-right font-bold">${r.total}</td>
+                        <td class="px-3 py-2 text-right">${r.Auditoria} <span class="text-[#6B7280]">(${((r.Auditoria/r.total)*100).toFixed(0)}%)</span></td>
+                        <td class="px-3 py-2 text-right">${r.Rotina} <span class="text-[#6B7280]">(${((r.Rotina/r.total)*100).toFixed(0)}%)</span></td>
+                        <td class="px-3 py-2 text-right">${r.Entrada} <span class="text-[#6B7280]">(${((r.Entrada/r.total)*100).toFixed(0)}%)</span></td>
+                        <td class="px-3 py-2 text-right">${r.Saida} <span class="text-[#6B7280]">(${((r.Saida/r.total)*100).toFixed(0)}%)</span></td>
+                        <td class="px-3 py-2 text-right">${r.Outros}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        } else if (cui.subTab === 'pessoas') {
+          const aggPerson = (field) => {
+            const m = {};
+            filteredChk.forEach(c => {
+              const name = c[field] || 'Não informado';
+              if (!m[name]) m[name] = { name, bases: new Set(), total: 0, comInc: 0, itensInc: 0 };
+              m[name].bases.add(c.base);
+              m[name].total++;
+              if (c.temInconf) m[name].comInc++;
+              m[name].itensInc += c.qtdInconformidades;
+            });
+            return Object.values(m).sort((a, b) => b.total - a.total);
+          };
+          const auditores = aggPerson('preenchidoPor');
+          const motoristas = aggPerson('motorista');
+          const maxAud = Math.max(1, auditores[0]?.total || 1);
+          const maxMot = Math.max(1, motoristas[0]?.total || 1);
+
+          const renderRankTable = (list, maxV, title) => `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">${title} (${list.length})</div>
+              <div class="overflow-y-auto max-h-[480px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr><th class="px-3 py-2">Nome</th><th class="px-3 py-2">Base(s)</th><th class="px-3 py-2 text-right">Checklists</th><th class="px-3 py-2 text-right">% Inconf.</th><th class="px-3 py-2 text-right">Itens</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${list.slice(0, 60).map(p => {
+                      const pctI = p.total > 0 ? (p.comInc / p.total) * 100 : 0;
+                      return `<tr class="hover:bg-[#F4F7F6]">
+                        <td class="px-3 py-2">
+                          <div class="font-bold text-slate-800 truncate max-w-[170px]" title="${Utils.escapeHTML(p.name)}">${Utils.escapeHTML(p.name)}</div>
+                          <div class="h-1.5 w-28 bg-[#E5EBE8] rounded-full overflow-hidden mt-1"><div class="h-full bg-[#043927]" style="width:${Math.round((p.total / maxV) * 100)}%"></div></div>
+                        </td>
+                        <td class="px-3 py-2 text-[#6B7280] max-w-[110px] truncate" title="${[...p.bases].join(', ')}">${[...p.bases].slice(0,2).join(', ')}</td>
+                        <td class="px-3 py-2 text-right font-extrabold text-[#043927]">${p.total}</td>
+                        <td class="px-3 py-2 text-right font-semibold ${pctI > 50 ? 'text-[#DC2626]' : 'text-[#D97706]'}">${pctI.toFixed(1)}%</td>
+                        <td class="px-3 py-2 text-right font-semibold">${p.itensInc}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+          subHTML = `<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            ${renderRankTable(auditores, maxAud, 'Quem Realizou o Checklist (Preenchido por)')}
+            ${renderRankTable(motoristas, maxMot, 'Motorista do Veículo')}
+          </div>`;
+        } else {
+          subHTML = `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-4 shadow-xs flex flex-wrap gap-3 items-center justify-between text-xs">
+              <input type="text" value="${Utils.escapeHTML(cui.search)}" oninput="Pages.setChecklistUI('search', this.value)" placeholder="Pesquisar placa, item, observação, auditor..." class="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              <select onchange="Pages.setChecklistUI('grupo', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold">
+                <option value="">Todos os Grupos de Serviço</option>
+                ${grpOpt.map(g => `<option value="${Utils.escapeHTML(g)}" ${cui.grupo===g?'selected':''}>${Utils.escapeHTML(g)}</option>`).join('')}
+              </select>
+              <span class="text-[#6B7280] font-semibold">${filteredInc.length} apontamento(s)</span>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="overflow-x-auto max-h-[520px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">Data</th><th class="px-3 py-2.5">Placa</th><th class="px-3 py-2.5">Base</th>
+                      <th class="px-3 py-2.5">Grupo de Serviço</th><th class="px-3 py-2.5">Item da Inconformidade</th>
+                      <th class="px-3 py-2.5">Observação</th><th class="px-3 py-2.5 text-center">Evidência</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${filteredInc.slice(0, 300).map(i => `
+                      <tr class="hover:bg-[#F4F7F6]">
+                        <td class="px-3 py-2 whitespace-nowrap text-[#6B7280]">${Utils.formatDateBR(i.dataISO)}</td>
+                        <td onclick="UI.openVehiclePage('${i.placa}')" class="px-3 py-2 font-bold text-[#043927] cursor-pointer hover:underline whitespace-nowrap">${Utils.escapeHTML(i.placa)}</td>
+                        <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(i.base)}</td>
+                        <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[#F4F7F6] border border-[#DCE5E2] text-[11px] font-semibold">${Utils.escapeHTML(i.grupoServico)}</span></td>
+                        <td class="px-3 py-2 font-semibold text-slate-800">${Utils.escapeHTML(i.item)}</td>
+                        <td class="px-3 py-2 max-w-[260px] truncate text-slate-600" title="${Utils.escapeHTML(i.observacao)}">${Utils.escapeHTML(i.observacao || '—')}</td>
+                        <td class="px-3 py-2 text-center whitespace-nowrap">
+                          ${i.fotoLink && i.fotoLink.startsWith('http')
+                            ? `<button onclick="Pages.openChecklistPhotoModal('${Utils.escapeHTML(i.fotoLink)}', '${Utils.escapeHTML(i.placa)}', '${Utils.escapeHTML(i.item)}', '${Utils.escapeHTML(i.observacao)}')" class="px-2.5 py-1 rounded bg-[#043927] hover:bg-[#065F46] text-white text-[11px] font-semibold cursor-pointer">Ver Foto</button>`
+                            : '<span class="text-[#6B7280]">—</span>'}
+                        </td>
+                      </tr>`).join('') || `<tr><td colspan="7" class="p-6 text-center text-[#6B7280]">Nenhuma inconformidade localizada.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        }
+
+        document.getElementById('mainContent').innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <h1 class="text-xl font-bold text-[#043927]">Gestão de Checklists &amp; Aderência da Frota</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200">${Utils.escapeHTML(cui.liveStatus)}</span>
+              </div>
+              <p class="text-xs text-[#6B7280] mt-0.5">${cui.lastSyncText ? Utils.escapeHTML(cui.lastSyncText) : 'Base_Checklists e Base_Inconformidades'}</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="Pages.syncChecklistRepoNow()" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#065F46] hover:bg-[#043927] text-white transition cursor-pointer">Sincronizar Repositório</button>
+              <button onclick="ChecklistImporter.triggerUpload()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#043927] hover:bg-[#065F46] text-white transition cursor-pointer">Importar Checklists (.xlsx)</button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-[11px] font-bold uppercase text-[#043927]">Filtros de Checklists</span>
+              <button onclick="Pages.resetChecklistFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+              <select onchange="Pages.setChecklistUI('base', this.value)" class="px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]"><option value="">Todas as Bases</option>${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${cui.base===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}</select>
+              <select onchange="Pages.setChecklistUI('embarcador', this.value)" class="px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]"><option value="">Todos Embarcadores</option>${embOpt.map(e => `<option value="${Utils.escapeHTML(e)}" ${cui.embarcador===e?'selected':''}>${Utils.escapeHTML(e)}</option>`).join('')}</select>
+              <select onchange="Pages.setChecklistUI('contexto', this.value)" class="px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]"><option value="">Todos Contextos</option>${ctxOpt.map(c => `<option value="${Utils.escapeHTML(c)}" ${cui.contexto===c?'selected':''}>${Utils.escapeHTML(c)}</option>`).join('')}</select>
+              <input type="date" value="${Utils.escapeHTML(cui.dateFrom)}" onchange="Pages.setChecklistUI('dateFrom', this.value)" class="px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+              <input type="date" value="${Utils.escapeHTML(cui.dateTo)}" onchange="Pages.setChecklistUI('dateTo', this.value)" class="px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 mb-5">
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Aderência Geral</div>
+              <div class="text-2xl font-extrabold text-[#043927] mt-1">${aderenciaPct.toFixed(1)}%</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${uniquePlatesChk.size} / ${frotaRef} placas únicas</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Checklists Realizados</div>
+              <div class="text-2xl font-extrabold text-[#059669] mt-1">${Utils.formatNumber(filteredChk.length)}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">Inspeções concluídas</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Com Inconformidades</div>
+              <div class="text-2xl font-extrabold text-[#D97706] mt-1">${Utils.formatNumber(comInconf)}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${pctInconf.toFixed(1)}% dos checklists</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Bases Ativas</div>
+              <div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${activeChkBases.size} / ${totalBasesRef}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">Com adesão no período</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Principal Avaria</div>
+              <div class="text-2xl font-extrabold text-[#DC2626] mt-1">${topGrpPct.toFixed(1)}%</div>
+              <div class="text-[11px] text-[#6B7280] mt-1 truncate" title="${Utils.escapeHTML(topGrpName)}">${Utils.escapeHTML(topGrpName)}</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 mb-5 text-xs">
+            <button onclick="Pages.setChecklistUI('subTab', 'gerencial')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${cui.subTab==='gerencial'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Visão Gerencial &amp; Aderência</button>
+            <button onclick="Pages.setChecklistUI('subTab', 'contextos')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${cui.subTab==='contextos'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Contextos (Auditoria / Rotina / Oficina)</button>
+            <button onclick="Pages.setChecklistUI('subTab', 'pessoas')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${cui.subTab==='pessoas'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Auditores &amp; Motoristas</button>
+            <button onclick="Pages.setChecklistUI('subTab', 'inconformidades')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${cui.subTab==='inconformidades'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Inconformidades &amp; Fotos (${filteredInc.length})</button>
+          </div>
+
+          ${subHTML}
+        `;
+
+        if (cui.subTab === 'gerencial') {
+          const dayMap = {};
+          filteredChk.forEach(c => {
+            if (!c.dataISO) return;
+            if (!dayMap[c.dataISO]) dayMap[c.dataISO] = { count: 0, plates: new Set() };
+            dayMap[c.dataISO].count++;
+            if (c.placa && c.placa !== '—') dayMap[c.dataISO].plates.add(c.placa);
+          });
+          const dKeys = Object.keys(dayMap).sort();
+          const seenAcum = new Set();
+          const acumPct = dKeys.map(d => {
+            dayMap[d].plates.forEach(p => seenAcum.add(p));
+            return frotaRef > 0 ? Number(Math.min(100, (seenAcum.size / frotaRef) * 100).toFixed(1)) : 0;
+          });
+          ChartManager.render('chkRampUpChart', {
+            type: 'bar',
+            data: {
+              labels: dKeys.map(Utils.formatDateBR),
+              datasets: [
+                { type: 'bar', label: 'Checklists/Dia', data: dKeys.map(d => dayMap[d].count), backgroundColor: '#10B981', yAxisID: 'y' },
+                { type: 'line', label: 'Aderência Acum. %', data: acumPct, borderColor: '#043927', backgroundColor: '#043927', tension: 0.25, yAxisID: 'y1' }
+              ]
+            },
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { position: 'left' }, y1: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false }, ticks: { callback: v => v + '%' } } } }
+          });
+
+          const topBasesAd = baseAderencia.slice(0, 12);
+          ChartManager.render('chkBaseAderChart', {
+            type: 'bar',
+            data: { labels: topBasesAd.map(b => b.base), datasets: [{ label: 'Aderência %', data: topBasesAd.map(b => Number(b.pct.toFixed(1))), backgroundColor: '#043927', borderRadius: 4 }] },
+            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, scales: { x: { max: 100 } }, plugins: { legend: { display: false } } }
+          });
+
+          ChartManager.render('chkGroupIncChart', {
+            type: 'bar',
+            data: { labels: grpSorted.slice(0, 8).map(x => x[0]), datasets: [{ label: 'Apontamentos', data: grpSorted.slice(0, 8).map(x => x[1]), backgroundColor: '#D97706', borderRadius: 4 }] },
+            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+          });
+        } else if (cui.subTab === 'contextos') {
+          const ctxByBase = {};
+          filteredChk.forEach(c => {
+            if (!ctxByBase[c.base]) ctxByBase[c.base] = { base: c.base, total: 0, Auditoria: 0, Rotina: 0, Entrada: 0, Saida: 0 };
+            ctxByBase[c.base].total++;
+            const nc = Utils.normalizeStr(c.contexto);
+            if (nc.includes('auditoria')) ctxByBase[c.base].Auditoria++;
+            else if (nc.includes('rotina')) ctxByBase[c.base].Rotina++;
+            else if (nc.includes('entrada')) ctxByBase[c.base].Entrada++;
+            else if (nc.includes('saida')) ctxByBase[c.base].Saida++;
+          });
+          const rowsC = Object.values(ctxByBase).sort((a, b) => b.total - a.total).slice(0, 12);
+          ChartManager.render('chkContextStackChart', {
+            type: 'bar',
+            data: {
+              labels: rowsC.map(r => r.base),
+              datasets: [
+                { label: 'Auditoria', data: rowsC.map(r => r.Auditoria), backgroundColor: '#043927', stack: 'c' },
+                { label: 'Rotina', data: rowsC.map(r => r.Rotina), backgroundColor: '#10B981', stack: 'c' },
+                { label: 'Entrada Oficina', data: rowsC.map(r => r.Entrada), backgroundColor: '#D97706', stack: 'c' },
+                { label: 'Saída Oficina', data: rowsC.map(r => r.Saida), backgroundColor: '#0F4C5C', stack: 'c' }
+              ]
+            },
+            options: { responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true }, y: { stacked: true } } }
+          });
+        }
       },
 
       // 10. CONFIGURAÇÕES & BACKUP
@@ -7446,20 +8036,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       async init() {
         await repo.init();
         this.bindGlobalEvents();
-        const hasCloud = CloudSync.initClient();
-
-        if (hasCloud && CloudSync.client) {
-          try {
-            const { data } = await CloudSync.client.auth.getSession();
-            if (data?.session?.user) {
-              await AuthService.onAuthenticated(data.session.user);
-              lucide.createIcons();
-              return;
-            }
-          } catch (e) {
-            console.warn('Sessão Supabase não ativa:', e.message);
-          }
-        }
+        CloudSync.initClient();
+        await AuthService.enterDirectMode();
         lucide.createIcons();
       },
 
@@ -7510,6 +8088,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.slaReservations = await repo.getAll('slaReservations');
         AppState.slaGlosas = await repo.getAll('slaGlosas');
         AppState.slaAlertsLog = await repo.getAll('slaAlertsLog');
+        AppState.checklists = await repo.getAll('checklists');
+        AppState.checklistInconformidades = await repo.getAll('checklistInconformidades');
 
         const saved = await repo.getAll('settings');
         const mainSet = saved.find(s => s.key === 'main');
@@ -7545,6 +8125,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           finBadge.classList.toggle('hidden', finCount === 0);
         }
 
+        const chkBadge = document.getElementById('sidebarChkBadge');
+        if (chkBadge) {
+          const chkCount = (AppState.checklists || []).length;
+          chkBadge.textContent = chkCount;
+          chkBadge.classList.toggle('hidden', chkCount === 0);
+        }
+
         const lastImp = [...AppState.imports].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))[0];
         document.getElementById('lastImportText').textContent = lastImp ? `${Utils.formatDateTimeBR(lastImp.timestamp)}` : 'Nenhuma base importada';
 
@@ -7569,7 +8156,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
       renderCurrentPage() {
         ChartManager.destroyAll();
-        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes' && AppState.currentPage !== 'financeiro') {
+        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes' && AppState.currentPage !== 'financeiro' && AppState.currentPage !== 'checklists') {
           document.getElementById('mainContent').innerHTML = Pages.renderWelcomeEmpty();
           this.bindDropZone();
           lucide.createIcons();
@@ -7579,6 +8166,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         switch (AppState.currentPage) {
           case 'dashboard': Pages.renderDashboard(st); break;
           case 'historicoData': Pages.renderHistoricoData(); break;
+          case 'checklists': Pages.renderChecklists(st); break;
           case 'disponibilidade': Pages.renderDisponibilidade(st); break;
           case 'bases': Pages.renderBases(st); break;
           case 'manutencao': Pages.renderManutencao(st); break;
@@ -7693,6 +8281,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       bindGlobalEvents() {
         document.getElementById('excelFileInput').addEventListener('change', e => { if (e.target.files[0]) Importer.handleFile(e.target.files[0]); });
         document.getElementById('financeFileInput').addEventListener('change', e => { if (e.target.files[0]) FinanceImporter.handleManualFile(e.target.files[0]); });
+        document.getElementById('checklistFileInput').addEventListener('change', e => { if (e.target.files[0]) ChecklistImporter.handleManualFile(e.target.files[0]); });
         document.getElementById('backupFileInput').addEventListener('change', async e => {
           const file = e.target.files[0];
           if (!file) return;
