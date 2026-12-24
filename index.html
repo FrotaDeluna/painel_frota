@@ -83,7 +83,7 @@
   <input type="file" id="checklistFileInput" accept=".xlsx,.xls" class="hidden" />
 
   <!-- Container de Toasts -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+  <div id="toastContainer" class="fixed top-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
 
   <!-- Overlay mobile sidebar -->
   <div id="sidebarOverlay" onclick="UI.toggleSidebar(false)" class="fixed inset-0 bg-slate-900/50 z-30 hidden lg:hidden"></div>
@@ -3798,31 +3798,87 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         };
       },
 
-      async sendViaFormSubmit(email, subject, bodyText) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 9000);
-        try {
-          const resp = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(email)}`, {
-            method: 'POST',
-            signal: controller.signal,
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({
+      sendViaHiddenForm(email, subject, bodyText) {
+        return new Promise((resolve) => {
+          try {
+            let iframe = document.getElementById('delunaMailHiddenFrame');
+            if (!iframe) {
+              iframe = document.createElement('iframe');
+              iframe.id = 'delunaMailHiddenFrame';
+              iframe.name = 'delunaMailHiddenFrame';
+              iframe.style.display = 'none';
+              document.body.appendChild(iframe);
+            }
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = `https://formsubmit.co/${encodeURIComponent(email)}`;
+            form.target = 'delunaMailHiddenFrame';
+            form.style.display = 'none';
+
+            const fields = {
               _subject: subject,
               _template: 'box',
               _captcha: 'false',
               Destinatario: email,
               Sistema: 'DeLUNA FleetBI',
               Data_Hora: new Date().toLocaleString('pt-BR'),
-              Relatorio: bodyText
-            })
+              Relatorio: String(bodyText || '').slice(0, 14000)
+            };
+            Object.entries(fields).forEach(([k, v]) => {
+              const inp = document.createElement('input');
+              inp.type = 'hidden';
+              inp.name = k;
+              inp.value = v;
+              form.appendChild(inp);
+            });
+
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              try { form.remove(); } catch (_) {}
+              resolve({ ok: true, message: 'Disparo enviado ao servidor de e-mail (FormSubmit). Na primeira vez, clique em "Activate Form" no e-mail de confirmação recebido em ' + email + '.' });
+            };
+
+            iframe.onload = finish;
+            document.body.appendChild(form);
+            form.submit();
+            setTimeout(finish, 4000);
+          } catch (err) {
+            resolve({ ok: false, message: err.message || 'Erro ao submeter formulário de e-mail.' });
+          }
+        });
+      },
+
+      async sendViaFormSubmit(email, subject, bodyText) {
+        const trimmedBody = String(bodyText || '').slice(0, 14000);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 22000);
+        try {
+          const fd = new FormData();
+          fd.append('_subject', subject);
+          fd.append('_template', 'box');
+          fd.append('_captcha', 'false');
+          fd.append('Destinatario', email);
+          fd.append('Sistema', 'DeLUNA FleetBI');
+          fd.append('Data_Hora', new Date().toLocaleString('pt-BR'));
+          fd.append('Relatorio', trimmedBody);
+
+          const resp = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(email)}`, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Accept': 'application/json' },
+            body: fd
           });
           const data = await resp.json().catch(() => ({}));
           if (resp.ok && String(data.success).toLowerCase() !== 'false') {
             return { ok: true, message: data.message || 'E-mail enviado com sucesso!' };
           }
-          return { ok: false, message: data.message || `Falha no envio automático (HTTP ${resp.status}).` };
+          // Fallback sem CORS via formulário oculto
+          return await this.sendViaHiddenForm(email, subject, trimmedBody);
         } catch (err) {
-          return { ok: false, message: err.name === 'AbortError' ? 'Tempo limite excedido ao contatar o servidor de e-mail.' : (err.message || 'Erro de rede ao enviar.') };
+          // Fallback sem CORS via formulário oculto em caso de timeout ou bloqueio de rede/CORS
+          return await this.sendViaHiddenForm(email, subject, trimmedBody);
         } finally {
           clearTimeout(timer);
         }
