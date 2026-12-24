@@ -1636,6 +1636,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             ...(config.options?.plugins || {})
           }
         };
+        if (typeof mergedOptions.onClick === 'function' && !mergedOptions.onHover) {
+          mergedOptions.onHover = (evt, elements) => {
+            if (evt?.native?.target) {
+              evt.native.target.style.cursor = elements && elements.length > 0 ? 'pointer' : 'default';
+            }
+          };
+        }
         if (defaults.scales && config.options?.scales) {
           mergedOptions.scales = {
             x: { ...defaults.scales.x, ...(config.options.scales.x || {}) },
@@ -4313,13 +4320,22 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           </div>
         `;
 
+        const statusKeys = ['OPERACAO', 'DISPONIVEL', 'MANUTENCAO', 'SINISTRO', 'OUTROS'];
         ChartManager.render('dashDist', {
           type: 'doughnut',
           data: {
             labels: ['Em Operação', 'Disponível', 'Em Manutenção', 'Em Sinistro', 'Parados Outros'],
             datasets: [{ data: [k.emOperacao, k.disponiveisLivre, k.emManutencao, k.emSinistro, k.outrosParados], backgroundColor: ['#043927', '#10B981', '#D97706', '#DC2626', '#64748B'], borderColor: '#FFFFFF', borderWidth: 2 }]
           },
-          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } } }
+          options: {
+            responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } },
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const chosen = statusKeys[els[0].index];
+                App.setFilter('statusFrota', AppState.filters.statusFrota === chosen ? '' : chosen);
+              }
+            }
+          }
         });
 
         const baseAgg = {};
@@ -4333,7 +4349,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         ChartManager.render('dashBaseOff', {
           type: 'bar',
           data: { labels: topOff.map(x => x.b), datasets: [{ label: '% Indisponibilidade', data: topOff.map(x => Number(x.pct.toFixed(1))), backgroundColor: '#DC2626', borderRadius: 4 }] },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const baseName = topOff[els[0].index]?.b;
+                if (baseName) App.setFilter('base', AppState.filters.base === baseName ? '' : baseName);
+              }
+            }
+          }
         });
 
         const stCount = {};
@@ -4342,7 +4366,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         ChartManager.render('dashOsStatus', {
           type: 'bar',
           data: { labels: topSt.map(x => x[0]), datasets: [{ label: 'Qtd OS', data: topSt.map(x => x[1]), backgroundColor: '#043927', borderRadius: 4 }] },
-          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const stName = topSt[els[0].index]?.[0];
+                if (stName) Pages.openOsStatusModal(stName);
+              }
+            }
+          }
         });
 
         const avails = [...AppState.dailyAvailability].filter(a => a.statusCompletude === 'completo').sort((a, b) => a.refDate.localeCompare(b.refDate));
@@ -4355,7 +4387,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               { label: 'Meta %', data: avails.map(() => meta), borderColor: '#10B981', borderDash: [5, 5], pointRadius: 0 }
             ]
           },
-          options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } } }
+          options: {
+            responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } },
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const refD = avails[els[0].index]?.refDate;
+                if (refD) App.setFilter('refDate', refD);
+              }
+            }
+          }
         });
       },
 
@@ -4494,7 +4534,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               { label: 'Liberações', data: ascDates.map(d => AppState.dailyMaintSnapshots.filter(s => s.refDate === d && s.saidaReal === d).length), backgroundColor: '#10B981' }
             ]
           },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const d = ascDates[els[0].index];
+                if (d) { AppState.selectedHistDate = d; App.renderCurrentPage(); }
+              }
+            }
+          }
         });
       },
 
@@ -4952,6 +5000,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           }
         };
 
+        const onEvolClick = (_, els) => {
+          if (els.length > 0) {
+            const d = evol.series[els[0].index]?.refDate;
+            if (d) { AppState.selectedHistDate = d; Router.go('historicoData'); }
+          }
+        };
         if (ui.chartMode === 'qtd') {
           ChartManager.render('dispEvolMainChart', {
             type: 'line',
@@ -4963,7 +5017,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 { label: 'Indisp. Sinistro', data: evol.series.map(p => p.emSinistro), borderColor: '#DC2626', backgroundColor: 'rgba(220,38,38,0.1)', fill: false, tension: 0.3, pointRadius: 4 }
               ]
             },
-            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig } }
+            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig }, onClick: onEvolClick }
           });
         } else if (ui.chartMode === 'ativos') {
           ChartManager.render('dispEvolMainChart', {
@@ -4975,7 +5029,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 { label: 'Disponíveis', data: evol.series.map(p => p.disponiveis), borderColor: '#10B981', borderDash: [4, 4], fill: false, tension: 0.3, pointRadius: 4 }
               ]
             },
-            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig } }
+            options: { responsive: true, maintainAspectRatio: false, plugins: { tooltip: tooltipConfig }, onClick: onEvolClick }
           });
         } else {
           ChartManager.render('dispEvolMainChart', {
@@ -4987,7 +5041,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 { label: `Meta (${meta}%)`, data: evol.series.map(() => meta), borderColor: '#10B981', borderDash: [5, 5], pointRadius: 0 }
               ]
             },
-            options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } }, plugins: { tooltip: tooltipConfig } }
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } }, plugins: { tooltip: tooltipConfig }, onClick: onEvolClick }
           });
         }
 
@@ -5002,7 +5056,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               { label: 'Qtd. OS Relacionadas', data: topGroups.map(g => g.osCount), backgroundColor: '#D97706', borderRadius: 4 }
             ]
           },
-          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const gName = topGroups[els[0].index]?.grupo;
+                if (gName) Pages.openServiceGroupModal(gName, grpScopeBase);
+              }
+            }
+          }
         });
       },
 
@@ -5112,7 +5174,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             labels: top10.map(r => r.base),
             datasets: [{ label: c === 'pct' ? '% Indisponibilidade' : c === 'qtd' ? 'Qtd Parados' : 'Dias Parados', data: top10.map(r => c === 'pct' ? Number(r.pctIndisp.toFixed(1)) : c === 'qtd' ? r.parados : r.dias), backgroundColor: '#DC2626', borderRadius: 4 }]
           },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const b = top10[els[0].index]?.base;
+                if (b) Pages.openBaseModal(b);
+              }
+            }
+          }
         });
       },
 
@@ -5141,6 +5211,61 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           </div>
         `;
         UI.openModal(`Drill-Down Base — ${baseName}`, `${vehs.length} veículo(s)`, html);
+      },
+
+      openOsStatusModal(statusName) {
+        const st = Analytics.computeFleetState();
+        const list = st.osSourceDate.filter(o => (o.status || 'Sem Status') === statusName);
+        const html = `
+          <div class="overflow-x-auto max-h-[60vh]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr><th class="px-3 py-2">OS</th><th class="px-3 py-2">Placa</th><th class="px-3 py-2">Base</th><th class="px-3 py-2">Oficina</th><th class="px-3 py-2">Problema</th><th class="px-3 py-2 text-right">Dias</th></tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${list.map(o => `<tr onclick="UI.closeModal(); UI.openVehiclePage('${o.placa}');" class="hover:bg-[#F4F7F6] cursor-pointer">
+                  <td class="px-3 py-2 font-bold">${Utils.escapeHTML(o.os)}</td>
+                  <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(o.placa)}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.unidadeOperacional)}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.oficina || '—')}</td>
+                  <td class="px-3 py-2 max-w-[260px] truncate" title="${Utils.escapeHTML(o.problema)}">${Utils.escapeHTML(o.problema || '—')}</td>
+                  <td class="px-3 py-2 text-right font-bold">${Analytics.getDiasOficina(o, st.refDate) ?? '—'} d</td>
+                </tr>`).join('') || `<tr><td colspan="6" class="p-4 text-center text-[#6B7280]">Sem OS neste status.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
+        UI.openModal(`Ordens de Serviço — Status: ${statusName}`, `${list.length} OS encontrada(s) na data de referência`, html);
+      },
+
+      openServiceGroupModal(groupName, baseFilter = '') {
+        const st = Analytics.computeFleetState();
+        const list = st.osList.filter(o => {
+          if (Analytics.getOSServiceGroup(o) !== groupName) return false;
+          if (baseFilter && (o.unidadeOperacional || 'Sem Base') !== baseFilter) return false;
+          return true;
+        });
+        const html = `
+          <div class="overflow-x-auto max-h-[60vh]">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                <tr><th class="px-3 py-2">Placa</th><th class="px-3 py-2">OS</th><th class="px-3 py-2">Base</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Oficina</th><th class="px-3 py-2">Problema</th><th class="px-3 py-2 text-right">Dias</th></tr>
+              </thead>
+              <tbody class="divide-y divide-[#DCE5E2]">
+                ${list.map(o => `<tr onclick="UI.closeModal(); UI.openVehiclePage('${o.placa}');" class="hover:bg-[#F4F7F6] cursor-pointer">
+                  <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(o.placa)}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.os)}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.unidadeOperacional)}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.status || '—')}</td>
+                  <td class="px-3 py-2">${Utils.escapeHTML(o.oficina || '—')}</td>
+                  <td class="px-3 py-2 max-w-[240px] truncate" title="${Utils.escapeHTML(o.problema)}">${Utils.escapeHTML(o.problema || '—')}</td>
+                  <td class="px-3 py-2 text-right font-bold">${Analytics.getDiasOficina(o, st.refDate) ?? '—'} d</td>
+                </tr>`).join('') || `<tr><td colspan="7" class="p-4 text-center text-[#6B7280]">Sem registros neste grupo.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
+        UI.openModal(`Grupo de Serviço — ${groupName}`, `${list.length} OS ${baseFilter ? 'na base ' + baseFilter : 'na frota'}`, html);
       },
 
       // 5. GESTÃO DE MANUTENÇÃO
@@ -5344,12 +5469,28 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         ChartManager.render('modCompChart', {
           type: 'bar',
           data: { labels: topComps.map(x => x[0]), datasets: [{ label: 'OS', data: topComps.map(x => x[1]), backgroundColor: '#043927', borderRadius: 4 }] },
-          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const compName = topComps[els[0].index]?.[0];
+                if (compName) Pages.openServiceGroupModal(compName, '');
+              }
+            }
+          }
         });
         ChartManager.render('modCritChart', {
           type: 'bar',
           data: { labels: rows.slice(0, 10).map(x => x.modelo), datasets: [{ label: 'Criticidade', data: rows.slice(0, 10).map(x => x.crit), backgroundColor: '#D97706', borderRadius: 4 }] },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const modName = rows[els[0].index]?.modelo;
+                if (modName) Pages.openModelModal(modName);
+              }
+            }
+          }
         });
       },
 
@@ -5437,7 +5578,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         ChartManager.render('sinBaseChart', {
           type: 'bar',
           data: { labels: topBases.map(x => x[0]), datasets: [{ label: 'Sinistros', data: topBases.map(x => x[1]), backgroundColor: '#DC2626', borderRadius: 4 }] },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (els.length > 0) {
+                const b = topBases[els[0].index]?.[0];
+                if (b) App.setFilter('base', AppState.filters.base === b ? '' : b);
+              }
+            }
+          }
         });
       },
 
@@ -5922,6 +6071,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             else if (fs.activeChartFilter.type === 'fornecedor') matchChart = row.fornecedor === fs.activeChartFilter.value;
             else if (fs.activeChartFilter.type === 'cc') matchChart = row.cc === fs.activeChartFilter.value;
             else if (fs.activeChartFilter.type === 'mes') matchChart = row.mes === fs.activeChartFilter.value;
+            else if (fs.activeChartFilter.type === 'dia') matchChart = row.data === fs.activeChartFilter.value;
           }
           return matchBaseTop && matchSearch && matchTipo && matchCC && matchChart;
         });
@@ -6001,7 +6151,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             const intensity = v > 0 ? Math.min(1, 0.22 + (v / maxDaySpend) * 0.78) : 0;
             const cellStyle = v > 0 ? `style="background-color: rgba(4, 57, 39, ${intensity.toFixed(2)}); color: #fff;"` : '';
             const valFmt = v >= 1000 ? `${(v / 1000).toFixed(1)}k` : (v > 0 ? v.toFixed(0) : '—');
-            calCellsHTML += `<div class="h-11 rounded p-1 flex flex-col justify-between text-[10px] border border-[#DCE5E2]/60 ${v === 0 ? 'bg-[#F4F7F6] text-slate-400' : ''}" ${cellStyle} title="Dia ${d}: ${Utils.formatCurrency(v)}">
+            const dayDateBR = `${String(d).padStart(2, '0')}/${String(cm).padStart(2, '0')}/${cy}`;
+            const clickAttr = v > 0 ? `onclick="Pages.onFinanceChartClick('dia', '${dayDateBR}')"` : '';
+            const interactiveCls = v > 0 ? 'cursor-pointer hover:ring-2 hover:ring-[#10B981] hover:scale-[1.03] transition' : '';
+            calCellsHTML += `<div ${clickAttr} class="h-11 rounded p-1 flex flex-col justify-between text-[10px] border border-[#DCE5E2]/60 ${v === 0 ? 'bg-[#F4F7F6] text-slate-400' : interactiveCls}" ${cellStyle} title="Dia ${dayDateBR}: ${Utils.formatCurrency(v)}${v > 0 ? ' (clique para ver os pagamentos deste dia)' : ''}">
               <span class="opacity-80 font-semibold">${d}</span>
               <span class="font-bold text-right truncate">${valFmt}</span>
             </div>`;
@@ -6012,7 +6165,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           servico: 'Tipo de Serviço',
           fornecedor: 'Fornecedor',
           cc: 'Base / Centro de Custo',
-          mes: 'Mês de Competência'
+          mes: 'Mês de Competência',
+          dia: 'Data do Pagamento'
         };
 
         document.getElementById('mainContent').innerHTML = `
