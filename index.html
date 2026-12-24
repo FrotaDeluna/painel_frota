@@ -252,9 +252,9 @@
             <span class="hidden md:inline">Sincronizar</span>
           </button>
 
-          <button onclick="NotificationService.checkAndNotifyAll({ manual: true })" title="Enviar alertas de SLA vencido e pagamentos (≤2 dias) para frota@delunatransportes.com.br" class="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold transition cursor-pointer">
+          <button onclick="NotificationService.openNotificationModal()" title="Enviar alertas de SLA vencido e pagamentos (≤2 dias) para frota@delunatransportes.com.br" class="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold transition cursor-pointer">
             <i data-lucide="mail" class="w-3.5 h-3.5"></i>
-            <span class="hidden md:inline">Notificar E-mail</span>
+            <span class="hidden sm:inline">Notificar E-mail</span>
           </button>
 
           <button onclick="Router.go('alertas')" title="Alertas Críticos" class="relative p-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] transition">
@@ -3634,11 +3634,20 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
 
     /* =========================================================================
-     * 6.7 SERVIÇO DE NOTIFICAÇÃO AUTOMÁTICA POR E-MAIL (SLA VENCIDO & PAGAMENTOS)
+     * 6.7 SERVIÇO DE NOTIFICAÇÃO POR E-MAIL (SLA VENCIDO & PAGAMENTOS ≤ 2 DIAS)
      * ========================================================================= */
     const NotificationService = {
       targetEmail: 'frota@delunatransportes.com.br',
       storageKey: 'deluna_email_notifications_log_v1',
+      lastDraft: null,
+
+      getTargetEmail() {
+        return (localStorage.getItem('deluna_notify_email') || this.targetEmail).trim();
+      },
+      setTargetEmail(email) {
+        const clean = String(email || '').trim();
+        if (clean) localStorage.setItem('deluna_notify_email', clean);
+      },
 
       getSentMap() {
         try { return JSON.parse(localStorage.getItem(this.storageKey) || '{}'); }
@@ -3667,13 +3676,49 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
       getOverdueSlaItems(state) {
         if (typeof SlaEngine === 'undefined') return [];
-        const evalData = SlaEngine.evaluateAll(state);
-        return (evalData.openRows || []).filter(r => r.isOverdue);
+        const refDate = state?.refDate || Analytics.getLatestRefDate();
+        if (AppState.slaOccurrences && AppState.slaOccurrences.length > 0) {
+          const evalData = SlaEngine.evaluateAll(state);
+          const list = (evalData.openRows || []).filter(r => r.isOverdue);
+          if (list.length > 0) return list;
+        }
+        // Fallback direto via OS abertas caso slaOccurrences ainda não tenha sido populado
+        const vehMap = {};
+        (AppState.vehicles || []).forEach(v => { vehMap[v.placa] = v; });
+        const openOS = (state?.osSourceDate || AppState.maintenance || []).filter(o => Analytics.isOSOpen(o));
+        const fallbackOverdue = [];
+        openOS.forEach(o => {
+          if (!o.entrada) return;
+          const v = vehMap[o.placa] || null;
+          const tipoOc = Analytics.getOSMaintCategory(o);
+          const slaDias = SlaEngine.getSlaDaysForType(tipoOc);
+          if (!slaDias) return;
+          const metrics = SlaEngine.computeMetricsForItem({
+            entradaISO: o.entrada, saidaISO: null, slaDias, referenceDateISO: refDate
+          });
+          if (metrics.isOverdue) {
+            fallbackOverdue.push({
+              id: o.os || `${o.placa}_${o.entrada}`,
+              os: o.os || '—',
+              placa: o.placa || '—',
+              base: o.unidadeOperacional || v?.unidadeOperacional || 'Sem Base',
+              locadora: SlaEngine.identifyLocadora(v, o),
+              tipoOcorrencia: tipoOc,
+              grupoServico: Analytics.getOSServiceGroup(o),
+              problema: o.problema || 'Não informado',
+              oficina: o.oficina || 'Não informada',
+              statusOS: o.status || 'Aberta',
+              entradaISO: o.entrada,
+              ...metrics
+            });
+          }
+        });
+        return fallbackOverdue.sort((a, b) => (b.diasAtraso || 0) - (a.diasAtraso || 0));
       },
 
-      buildVehicleHistoryText(placa, osNum) {
-        const osList = AppState.maintenance.filter(o => o.placa === placa);
-        const logs = AppState.auditLogs.filter(l => l.placa === placa).slice(0, 15);
+      buildVehicleHistoryText(placa) {
+        const osList = (AppState.maintenance || []).filter(o => o.placa === placa);
+        const logs = (AppState.auditLogs || []).filter(l => l.placa === placa).slice(0, 15);
         const lines = [];
         if (osList.length > 0) {
           lines.push('--- HISTÓRICO DE OS DO VEÍCULO ---');
@@ -3695,107 +3740,216 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         return lines.join('\n') || 'Sem histórico adicional registrado.';
       },
 
-      async sendEmailPayload(subject, bodyText, alertKey) {
-        const sentMap = this.getSentMap();
-        try {
-          const resp = await fetch(`https://formsubmit.co/ajax/${this.targetEmail}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({
-              _subject: subject,
-              _template: 'box',
-              _captcha: 'false',
-              Destinatario: this.targetEmail,
-              Sistema: 'DeLUNA FleetBI',
-              Data_Hora: new Date().toLocaleString('pt-BR'),
-              Detalhes: bodyText
-            })
-          });
-          if (resp.ok) {
-            sentMap[alertKey] = new Date().toISOString();
-            this.saveSentMap(sentMap);
-            return true;
-          }
-        } catch (err) {
-          console.warn('Envio automático via FormSubmit indisponível:', err.message);
-        }
-        return false;
-      },
-
-      openMailtoFallback(subject, bodyText) {
-        const mailto = `mailto:${encodeURIComponent(this.targetEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText.slice(0, 1800))}`;
-        window.open(mailto, '_blank');
-      },
-
-      async checkAndNotifyAll({ manual = false } = {}) {
+      composeNotificationData() {
         const state = Analytics.computeFleetState();
         const upcomingPay = this.getUpcomingPayments(2);
         const overdueSla = this.getOverdueSlaItems(state);
-        const sentMap = this.getSentMap();
         const today = Utils.todayISO();
 
-        let dispatchedCount = 0;
+        const subjectParts = [];
+        if (overdueSla.length > 0) subjectParts.push(`${overdueSla.length} SLA Vencido`);
+        if (upcomingPay.length > 0) subjectParts.push(`${upcomingPay.length} Pagamento(s) ≤ 2 dias`);
 
-        // 1. Notificação de Pagamentos Próximos a Vencer (<= 2 dias)
+        const subject = subjectParts.length > 0
+          ? `[DeLUNA FleetBI] Alerta: ${subjectParts.join(' | ')} (${Utils.formatDateBR(today)})`
+          : `[DeLUNA FleetBI] Relatório de Monitoramento — Sem Pendências Críticas (${Utils.formatDateBR(today)})`;
+
+        const bodyParts = [
+          `NOTIFICAÇÃO DE MONITORAMENTO — DeLUNA FleetBI`,
+          `Data/Hora: ${new Date().toLocaleString('pt-BR')}`,
+          `Resumo: ${overdueSla.length} veículo(s) com SLA vencido | ${upcomingPay.length} pagamento(s) vencendo em até 2 dias.`,
+          ''
+        ];
+
         if (upcomingPay.length > 0) {
-          const payKey = `PAY_${today}_${upcomingPay.length}`;
-          if (manual || !sentMap[payKey]) {
-            const subject = `[DeLUNA FleetBI] Alerta: ${upcomingPay.length} Pagamento(s) Próximo(s) do Vencimento (≤ 2 dias)`;
-            const body = [
-              `ALERTA DE VENCIMENTO DE PAGAMENTOS — DeLUNA FleetBI`,
-              `Data de Verificação: ${Utils.formatDateBR(today)}`,
-              `Total de lançamentos vencendo em até 2 dias: ${upcomingPay.length}`,
-              '',
-              ...upcomingPay.map(p =>
-                `• Vencimento: ${p.venc} (${p.diasParaVencer === 0 ? 'VENCE HOJE' : 'em ' + p.diasParaVencer + ' dia(s)'}) | Fornecedor: ${p.fornecedor} | NF: ${p.nf} | Placa: ${p.placa} | Base/CC: ${p.cc} | Serviço: ${p.tipo} | Valor: ${Utils.formatCurrency(p.valor)} | Desc: ${p.desc}`
-              )
-            ].join('\n');
-
-            const ok = await this.sendEmailPayload(subject, body, payKey);
-            if (ok) dispatchedCount++;
-            else if (manual) this.openMailtoFallback(subject, body);
-          }
+          bodyParts.push(`=== 1. PAGAMENTOS PRÓXIMOS AO VENCIMENTO (≤ 2 DIAS) ===`);
+          upcomingPay.forEach(p => {
+            const prazoTxt = p.diasParaVencer === 0 ? 'VENCE HOJE' : `em ${p.diasParaVencer} dia(s)`;
+            bodyParts.push(`• Vencimento: ${p.venc} (${prazoTxt}) | Fornecedor: ${p.fornecedor} | NF: ${p.nf} | Placa: ${p.placa} | Base/CC: ${p.cc} | Serviço: ${p.tipo} | Valor: ${Utils.formatCurrency(p.valor)} | Desc: ${p.desc}`);
+          });
+          bodyParts.push('');
         }
 
-        // 2. Notificação de Veículos com SLA Vencido (com problema e todo o histórico)
         if (overdueSla.length > 0) {
-          const slaKey = `SLA_${today}_${overdueSla.map(x => x.id).sort().join('_').slice(0, 60)}`;
-          if (manual || !sentMap[slaKey]) {
-            const subject = `[DeLUNA FleetBI] Alerta SLA Vencido: ${overdueSla.length} Veículo(s) Fora do Prazo`;
-            const sections = overdueSla.slice(0, 15).map(r => [
-              `==================================================`,
+          bodyParts.push(`=== 2. VEÍCULOS COM SLA VENCIDO (PROBLEMA E HISTÓRICO COMPLETO) ===`);
+          overdueSla.slice(0, 20).forEach(r => {
+            bodyParts.push(
+              `--------------------------------------------------`,
               `PLACA: ${r.placa} | OS: ${r.os} | BASE: ${r.base} | LOCADORA: ${r.locadora}`,
               `TIPO: ${r.tipoOcorrencia} | GRUPO: ${r.grupoServico}`,
               `PROBLEMA: ${r.problema || 'Não informado'}`,
               `ENTRADA: ${Utils.formatDateBR(r.entradaISO)} | VENCIMENTO SLA: ${Utils.formatDateBR(r.vencimentoISO)} | ATRASO: ${r.diasAtraso} dia(s)`,
               `OFICINA: ${r.oficina || 'Não informada'} | STATUS OS: ${r.statusOS || 'Aberta'}`,
-              this.buildVehicleHistoryText(r.placa, r.os)
-            ].join('\n'));
-
-            const body = [
-              `ALERTA DE SLA VENCIDO — DeLUNA FleetBI`,
-              `Data de Verificação: ${Utils.formatDateBR(today)}`,
-              `Veículos com SLA vencido: ${overdueSla.length}`,
-              '',
-              ...sections
-            ].join('\n\n');
-
-            const ok = await this.sendEmailPayload(subject, body, slaKey);
-            if (ok) dispatchedCount++;
-            else if (manual) this.openMailtoFallback(subject, body);
-          }
+              this.buildVehicleHistoryText(r.placa)
+            );
+          });
         }
 
-        if (manual) {
-          if (upcomingPay.length === 0 && overdueSla.length === 0) {
-            UI.toast('Nenhum pagamento vencendo em 2 dias ou veículo com SLA vencido no momento.', 'info');
-          } else if (dispatchedCount > 0) {
-            UI.toast(`Notificação enviada para ${this.targetEmail} (${upcomingPay.length} pag. / ${overdueSla.length} SLA)!`, 'success');
-          } else {
-            UI.toast(`Abrindo cliente de e-mail para ${this.targetEmail}...`, 'info');
+        if (upcomingPay.length === 0 && overdueSla.length === 0) {
+          bodyParts.push('Nenhum pagamento vencendo nos próximos 2 dias e nenhum veículo com SLA vencido na data de referência atual.');
+        }
+
+        return {
+          today,
+          upcomingPay,
+          overdueSla,
+          subject,
+          body: bodyParts.join('\n')
+        };
+      },
+
+      async sendViaFormSubmit(email, subject, bodyText) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 9000);
+        try {
+          const resp = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(email)}`, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+              _subject: subject,
+              _template: 'box',
+              _captcha: 'false',
+              Destinatario: email,
+              Sistema: 'DeLUNA FleetBI',
+              Data_Hora: new Date().toLocaleString('pt-BR'),
+              Relatorio: bodyText
+            })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && String(data.success).toLowerCase() !== 'false') {
+            return { ok: true, message: data.message || 'E-mail enviado com sucesso!' };
           }
-        } else if (dispatchedCount > 0) {
-          UI.toast(`Alerta automático disparado para ${this.targetEmail}.`, 'info');
+          return { ok: false, message: data.message || `Falha no envio automático (HTTP ${resp.status}).` };
+        } catch (err) {
+          return { ok: false, message: err.name === 'AbortError' ? 'Tempo limite excedido ao contatar o servidor de e-mail.' : (err.message || 'Erro de rede ao enviar.') };
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+
+      openNotificationModal() {
+        const data = this.composeNotificationData();
+        this.lastDraft = data;
+        const email = this.getTargetEmail();
+        const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(data.subject)}&body=${encodeURIComponent(data.body.slice(0, 1800))}`;
+        const mailtoUrl = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(data.subject)}&body=${encodeURIComponent(data.body.slice(0, 1800))}`;
+
+        const html = `
+          <div class="space-y-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="p-3 rounded-xl bg-red-50 border border-red-200">
+                <div class="text-[10px] font-bold uppercase text-[#DC2626]">Veículos com SLA Vencido</div>
+                <div class="text-2xl font-extrabold text-[#DC2626] mt-0.5">${data.overdueSla.length}</div>
+                <div class="text-[11px] text-red-800/80">Com problema e histórico</div>
+              </div>
+              <div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <div class="text-[10px] font-bold uppercase text-[#D97706]">Pagamentos a Vencer (≤ 2 dias)</div>
+                <div class="text-2xl font-extrabold text-[#D97706] mt-0.5">${data.upcomingPay.length}</div>
+                <div class="text-[11px] text-amber-800/80">Hoje, amanhã ou em 2 dias</div>
+              </div>
+              <div class="p-3 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                <label class="block text-[10px] font-bold uppercase text-[#043927] mb-1">E-mail Destinatário</label>
+                <input id="notifyEmailInput" type="email" value="${Utils.escapeHTML(email)}" onchange="NotificationService.setTargetEmail(this.value)" class="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#DCE5E2] text-[#043927] font-semibold" />
+              </div>
+            </div>
+
+            <div id="notifyStatusBanner" class="hidden p-3 rounded-lg text-xs font-medium"></div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-[#043927] mb-1">Assunto do E-mail</label>
+              <input id="notifySubjectInput" type="text" value="${Utils.escapeHTML(data.subject)}" class="w-full px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800 font-semibold" />
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-[#043927] mb-1">Conteúdo da Notificação (Problema + Histórico Completo)</label>
+              <textarea id="notifyBodyInput" rows="10" class="w-full p-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] text-slate-800 font-mono text-[11px] leading-relaxed">${Utils.escapeHTML(data.body)}</textarea>
+            </div>
+          </div>
+        `;
+
+        const footer = `
+          <div class="flex flex-wrap items-center justify-end gap-2 w-full">
+            <button type="button" onclick="NotificationService.copyDraft()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-white border border-[#DCE5E2] text-slate-700 hover:bg-slate-100 cursor-pointer">
+              Copiar Texto
+            </button>
+            <a href="${mailtoUrl}" class="px-3 py-2 text-xs font-semibold rounded-lg bg-white border border-[#DCE5E2] text-[#043927] hover:bg-emerald-50 inline-flex items-center gap-1.5">
+              <span>Abrir Outlook / App E-mail</span>
+            </a>
+            <a href="${gmailUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 text-xs font-semibold rounded-lg bg-[#065F46] hover:bg-[#043927] text-white inline-flex items-center gap-1.5">
+              <span>Abrir no Gmail Web</span>
+            </a>
+            <button id="btnSendDirectEmail" type="button" onclick="NotificationService.sendDirectFromModal()" class="px-4 py-2 text-xs font-bold rounded-lg bg-[#043927] hover:bg-[#065F46] text-white cursor-pointer">
+              Enviar Agora (Direto)
+            </button>
+          </div>
+        `;
+
+        UI.openModal('Central de Notificação por E-mail', 'Alertas de SLA Vencido e Pagamentos Próximos ao Vencimento', html, footer);
+      },
+
+      async sendDirectFromModal() {
+        const email = (document.getElementById('notifyEmailInput')?.value || this.getTargetEmail()).trim();
+        const subject = document.getElementById('notifySubjectInput')?.value || this.lastDraft?.subject || '';
+        const body = document.getElementById('notifyBodyInput')?.value || this.lastDraft?.body || '';
+        const banner = document.getElementById('notifyStatusBanner');
+        const btn = document.getElementById('btnSendDirectEmail');
+        if (!email) return UI.toast('Informe um e-mail destinatário válido.', 'error');
+        this.setTargetEmail(email);
+
+        if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
+        if (banner) {
+          banner.className = 'p-3 rounded-lg text-xs font-medium bg-sky-50 text-sky-900 border border-sky-200';
+          banner.textContent = `Enviando notificação para ${email}...`;
+          banner.classList.remove('hidden');
+        }
+
+        const res = await this.sendViaFormSubmit(email, subject, body);
+        if (btn) { btn.disabled = false; btn.textContent = 'Enviar Agora (Direto)'; }
+
+        if (res.ok) {
+          if (banner) {
+            banner.className = 'p-3 rounded-lg text-xs font-medium bg-emerald-50 text-[#059669] border border-emerald-200';
+            banner.textContent = `✓ Notificação enviada para ${email}! (${res.message})`;
+          }
+          UI.toast(`E-mail enviado para ${email}!`, 'success');
+        } else {
+          if (banner) {
+            banner.className = 'p-3 rounded-lg text-xs font-medium bg-amber-50 text-amber-900 border border-amber-300';
+            banner.innerHTML = `<strong>Aviso no envio direto:</strong> ${Utils.escapeHTML(res.message)}<br/>Use os botões <strong>"Abrir Outlook / App E-mail"</strong> ou <strong>"Abrir no Gmail Web"</strong> abaixo para enviar imediatamente.`;
+          }
+          UI.toast('Envio direto indisponível — use Outlook ou Gmail Web no modal.', 'error');
+        }
+      },
+
+      copyDraft() {
+        const subject = document.getElementById('notifySubjectInput')?.value || '';
+        const body = document.getElementById('notifyBodyInput')?.value || '';
+        const full = `Assunto: ${subject}\n\n${body}`;
+        navigator.clipboard?.writeText(full).then(
+          () => UI.toast('Texto do e-mail copiado para a área de transferência!', 'success'),
+          () => UI.toast('Não foi possível copiar automaticamente. Selecione e copie o texto.', 'error')
+        );
+      },
+
+      async checkAndNotifyAll({ manual = false } = {}) {
+        if (manual) {
+          this.openNotificationModal();
+          return;
+        }
+        const data = this.composeNotificationData();
+        if (data.upcomingPay.length === 0 && data.overdueSla.length === 0) return;
+
+        const sentMap = this.getSentMap();
+        const alertKey = `AUTO_${data.today}_${data.upcomingPay.length}_${data.overdueSla.length}`;
+        if (sentMap[alertKey]) return;
+
+        const email = this.getTargetEmail();
+        const res = await this.sendViaFormSubmit(email, data.subject, data.body);
+        if (res.ok) {
+          sentMap[alertKey] = new Date().toISOString();
+          this.saveSentMap(sentMap);
+          UI.toast(`Alerta automático enviado para ${email}.`, 'info');
         }
       }
     };
