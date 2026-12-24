@@ -179,9 +179,7 @@
         <button data-page="auditoria" onclick="Router.go('auditoria')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <i data-lucide="file-clock" class="w-4 h-4 shrink-0"></i><span>Auditoria</span>
         </button>
-        <button id="navConfigBtn" data-page="configuracoes" onclick="Router.go('configuracoes')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
-          <i data-lucide="settings" class="w-4 h-4 shrink-0"></i><span>Configurações & Backup</span>
-        </button>
+
       </nav>
 
       <!-- Rodapé da Sidebar -->
@@ -252,6 +250,11 @@
           <button id="btnSyncNow" onclick="CloudSync.manualSync()" title="Sincronizar com Supabase" class="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold transition cursor-pointer">
             <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
             <span class="hidden md:inline">Sincronizar</span>
+          </button>
+
+          <button onclick="NotificationService.checkAndNotifyAll({ manual: true })" title="Enviar alertas de SLA vencido e pagamentos (≤2 dias) para frota@delunatransportes.com.br" class="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] text-xs font-semibold transition cursor-pointer">
+            <i data-lucide="mail" class="w-3.5 h-3.5"></i>
+            <span class="hidden md:inline">Notificar E-mail</span>
           </button>
 
           <button onclick="Router.go('alertas')" title="Alertas Críticos" class="relative p-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] transition">
@@ -1589,6 +1592,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         } finally {
           App.updateShell();
           App.renderCurrentPage();
+          NotificationService.checkAndNotifyAll({ manual: false }).catch(() => {});
         }
       }
     };
@@ -3628,6 +3632,174 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       }
     };
 
+
+    /* =========================================================================
+     * 6.7 SERVIÇO DE NOTIFICAÇÃO AUTOMÁTICA POR E-MAIL (SLA VENCIDO & PAGAMENTOS)
+     * ========================================================================= */
+    const NotificationService = {
+      targetEmail: 'frota@delunatransportes.com.br',
+      storageKey: 'deluna_email_notifications_log_v1',
+
+      getSentMap() {
+        try { return JSON.parse(localStorage.getItem(this.storageKey) || '{}'); }
+        catch (_) { return {}; }
+      },
+      saveSentMap(map) {
+        try { localStorage.setItem(this.storageKey, JSON.stringify(map)); } catch (_) {}
+      },
+
+      getUpcomingPayments(daysAhead = 2) {
+        const today = Utils.toValidDateObj(Utils.todayISO());
+        if (!today) return [];
+        const results = [];
+        (AppState.financialPayments || []).forEach(p => {
+          const parsed = Utils.parseDateSafe(p.venc);
+          if (!parsed) return;
+          const due = Utils.toValidDateObj(parsed.iso);
+          if (!due) return;
+          const diffDays = Math.round((due - today) / 86400000);
+          if (diffDays >= 0 && diffDays <= daysAhead) {
+            results.push({ ...p, vencISO: parsed.iso, diasParaVencer: diffDays });
+          }
+        });
+        return results.sort((a, b) => a.diasParaVencer - b.diasParaVencer);
+      },
+
+      getOverdueSlaItems(state) {
+        if (typeof SlaEngine === 'undefined') return [];
+        const evalData = SlaEngine.evaluateAll(state);
+        return (evalData.openRows || []).filter(r => r.isOverdue);
+      },
+
+      buildVehicleHistoryText(placa, osNum) {
+        const osList = AppState.maintenance.filter(o => o.placa === placa);
+        const logs = AppState.auditLogs.filter(l => l.placa === placa).slice(0, 15);
+        const lines = [];
+        if (osList.length > 0) {
+          lines.push('--- HISTÓRICO DE OS DO VEÍCULO ---');
+          osList.forEach(o => {
+            lines.push(`• OS ${o.os} | Tipo: ${o.tipo || 'N/I'} | Status: ${o.status || 'N/I'} | Entrada: ${Utils.formatDateBR(o.entrada)} | Prev: ${Utils.formatDateBR(o.previsaoSaida)} | Saída: ${Utils.formatDateBR(o.saidaReal)} | Problema: ${o.problema || '—'}`);
+            if (Array.isArray(o.historyLog) && o.historyLog.length > 0) {
+              o.historyLog.forEach(h => {
+                lines.push(`   ↳ [${Utils.formatDateBR(h.refDate)}] ${h.action}`);
+              });
+            }
+          });
+        }
+        if (logs.length > 0) {
+          lines.push('--- HISTÓRICO DE AUDITORIA / MOVIMENTAÇÕES ---');
+          logs.forEach(l => {
+            lines.push(`• [${Utils.formatDateBR(l.refDate)}] ${l.campo}: ${l.valorAnterior} → ${l.valorNovo}`);
+          });
+        }
+        return lines.join('\n') || 'Sem histórico adicional registrado.';
+      },
+
+      async sendEmailPayload(subject, bodyText, alertKey) {
+        const sentMap = this.getSentMap();
+        try {
+          const resp = await fetch(`https://formsubmit.co/ajax/${this.targetEmail}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+              _subject: subject,
+              _template: 'box',
+              _captcha: 'false',
+              Destinatario: this.targetEmail,
+              Sistema: 'DeLUNA FleetBI',
+              Data_Hora: new Date().toLocaleString('pt-BR'),
+              Detalhes: bodyText
+            })
+          });
+          if (resp.ok) {
+            sentMap[alertKey] = new Date().toISOString();
+            this.saveSentMap(sentMap);
+            return true;
+          }
+        } catch (err) {
+          console.warn('Envio automático via FormSubmit indisponível:', err.message);
+        }
+        return false;
+      },
+
+      openMailtoFallback(subject, bodyText) {
+        const mailto = `mailto:${encodeURIComponent(this.targetEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText.slice(0, 1800))}`;
+        window.open(mailto, '_blank');
+      },
+
+      async checkAndNotifyAll({ manual = false } = {}) {
+        const state = Analytics.computeFleetState();
+        const upcomingPay = this.getUpcomingPayments(2);
+        const overdueSla = this.getOverdueSlaItems(state);
+        const sentMap = this.getSentMap();
+        const today = Utils.todayISO();
+
+        let dispatchedCount = 0;
+
+        // 1. Notificação de Pagamentos Próximos a Vencer (<= 2 dias)
+        if (upcomingPay.length > 0) {
+          const payKey = `PAY_${today}_${upcomingPay.length}`;
+          if (manual || !sentMap[payKey]) {
+            const subject = `[DeLUNA FleetBI] Alerta: ${upcomingPay.length} Pagamento(s) Próximo(s) do Vencimento (≤ 2 dias)`;
+            const body = [
+              `ALERTA DE VENCIMENTO DE PAGAMENTOS — DeLUNA FleetBI`,
+              `Data de Verificação: ${Utils.formatDateBR(today)}`,
+              `Total de lançamentos vencendo em até 2 dias: ${upcomingPay.length}`,
+              '',
+              ...upcomingPay.map(p =>
+                `• Vencimento: ${p.venc} (${p.diasParaVencer === 0 ? 'VENCE HOJE' : 'em ' + p.diasParaVencer + ' dia(s)'}) | Fornecedor: ${p.fornecedor} | NF: ${p.nf} | Placa: ${p.placa} | Base/CC: ${p.cc} | Serviço: ${p.tipo} | Valor: ${Utils.formatCurrency(p.valor)} | Desc: ${p.desc}`
+              )
+            ].join('\n');
+
+            const ok = await this.sendEmailPayload(subject, body, payKey);
+            if (ok) dispatchedCount++;
+            else if (manual) this.openMailtoFallback(subject, body);
+          }
+        }
+
+        // 2. Notificação de Veículos com SLA Vencido (com problema e todo o histórico)
+        if (overdueSla.length > 0) {
+          const slaKey = `SLA_${today}_${overdueSla.map(x => x.id).sort().join('_').slice(0, 60)}`;
+          if (manual || !sentMap[slaKey]) {
+            const subject = `[DeLUNA FleetBI] Alerta SLA Vencido: ${overdueSla.length} Veículo(s) Fora do Prazo`;
+            const sections = overdueSla.slice(0, 15).map(r => [
+              `==================================================`,
+              `PLACA: ${r.placa} | OS: ${r.os} | BASE: ${r.base} | LOCADORA: ${r.locadora}`,
+              `TIPO: ${r.tipoOcorrencia} | GRUPO: ${r.grupoServico}`,
+              `PROBLEMA: ${r.problema || 'Não informado'}`,
+              `ENTRADA: ${Utils.formatDateBR(r.entradaISO)} | VENCIMENTO SLA: ${Utils.formatDateBR(r.vencimentoISO)} | ATRASO: ${r.diasAtraso} dia(s)`,
+              `OFICINA: ${r.oficina || 'Não informada'} | STATUS OS: ${r.statusOS || 'Aberta'}`,
+              this.buildVehicleHistoryText(r.placa, r.os)
+            ].join('\n'));
+
+            const body = [
+              `ALERTA DE SLA VENCIDO — DeLUNA FleetBI`,
+              `Data de Verificação: ${Utils.formatDateBR(today)}`,
+              `Veículos com SLA vencido: ${overdueSla.length}`,
+              '',
+              ...sections
+            ].join('\n\n');
+
+            const ok = await this.sendEmailPayload(subject, body, slaKey);
+            if (ok) dispatchedCount++;
+            else if (manual) this.openMailtoFallback(subject, body);
+          }
+        }
+
+        if (manual) {
+          if (upcomingPay.length === 0 && overdueSla.length === 0) {
+            UI.toast('Nenhum pagamento vencendo em 2 dias ou veículo com SLA vencido no momento.', 'info');
+          } else if (dispatchedCount > 0) {
+            UI.toast(`Notificação enviada para ${this.targetEmail} (${upcomingPay.length} pag. / ${overdueSla.length} SLA)!`, 'success');
+          } else {
+            UI.toast(`Abrindo cliente de e-mail para ${this.targetEmail}...`, 'info');
+          }
+        } else if (dispatchedCount > 0) {
+          UI.toast(`Alerta automático disparado para ${this.targetEmail}.`, 'info');
+        }
+      }
+    };
+
     /* =========================================================================
      * 7. SERVIÇO DE EXPORTAÇÃO
      * ========================================================================= */
@@ -4470,9 +4642,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                   <option value="">Escopo: ${ui.selectedBase ? `Base Filtrada (${Utils.escapeHTML(ui.selectedBase)})` : 'Frota Geral Consolidada'}</option>
                   ${allBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.grpBase === b ? 'selected' : ''}>Analisar Base: ${Utils.escapeHTML(b)}</option>`).join('')}
                 </select>
-                <button onclick="Router.go('configuracoes')" class="admin-only-btn ${AuthService.isAdmin() ? '' : 'hidden'} px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] hover:bg-emerald-50 text-[#043927] font-semibold cursor-pointer">
-                  Configurar Mapeamento
-                </button>
+
               </div>
             </div>
 
@@ -5567,7 +5737,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const pagedItems = filteredRows.slice(startIdx, endIdx);
 
         // Cálculos Executivos 360° (Iceberg, Termômetro Calendário, DNA do Custo, Concentração 80/20 e Dinheiro Parado)
-        const mesesValidFin = Object.keys(mesMap).filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+        const mesesValidFin = Object.keys(mesMap).filter(k => { if (!/^\d{4}-\d{2}$/.test(k)) return false; const y = parseInt(k.slice(0, 4), 10); return y >= 2020 && y <= 2035; }).sort();
         if (!fs.calMonth || !mesesValidFin.includes(fs.calMonth)) {
           fs.calMonth = mesesValidFin[mesesValidFin.length - 1] || '';
         }
@@ -5809,7 +5979,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                       <p class="text-[11px] text-[#6B7280]">Intensidade de gastos por dia do mês</p>
                     </div>
                     <select onchange="AppState.financeState.calMonth=this.value; App.renderCurrentPage();" class="px-2 py-1 text-xs font-bold rounded bg-[#F4F7F6] border border-[#DCE5E2] text-[#043927]">
-                      ${mesesValidFin.map(m => `<option value="${m}" ${fs.calMonth===m?'selected':''}>${m}</option>`).join('') || '<option value="">Sem mês</option>'}
+                      ${mesesValidFin.map(m => `<option value="${m}" ${fs.calMonth===m?'selected':''}>${m.slice(5, 7)}/${m.slice(0, 4)}</option>`).join('') || '<option value="">Sem mês</option>'}
                     </select>
                   </div>
                   <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#6B7280] mb-1">
