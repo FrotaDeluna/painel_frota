@@ -1051,6 +1051,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         alerta: '',
         search: '',
         perfView: 'todos',
+        perfPeriodMode: 'consolidado',
+        perfMonth: '',
+        perfWeek: '',
+        perfSelectedBases: [],
+        perfBaseSearch: '',
+        perfTrendFuel: '',
         perfFuelFilter: '',
         perfStatusFilter: '',
         perfSearch: '',
@@ -3711,12 +3717,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const { buf, fname } = found;
         const sig = Utils.computeBufferSignature(buf, fname);
-        const prevSig = localStorage.getItem('deluna_fuel_repo_sig_v3') || '';
+        const prevSig = localStorage.getItem('deluna_fuel_repo_sig_v4') || '';
         const hasValidParsedFuel = !!(
           AppState.fuelData &&
-          AppState.fuelData.parserVersion === 3 &&
+          AppState.fuelData.parserVersion === 4 &&
           AppState.fuelData.placas?.length > 0 &&
-          (AppState.fuelData.combustiveis || []).some(c => c.gastoTotal > 0)
+          (AppState.fuelData.rawCube?.length > 0 || (AppState.fuelData.combustiveis || []).some(c => c.mediaKml > 0))
         );
         if (checkUpdates && hasValidParsedFuel && sig === prevSig) {
           AppState.fuelUI.liveStatus = 'Repositório Sincronizado';
@@ -3725,7 +3731,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const ok = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
         if (ok) {
-          localStorage.setItem('deluna_fuel_repo_sig_v3', sig);
+          localStorage.setItem('deluna_fuel_repo_sig_v4', sig);
           localStorage.setItem('deluna_fuel_repo_xlsx_path', fname);
           UI.toast(`Relatório de Combustível "${fname}" atualizado automaticamente!`, 'success');
           return true;
@@ -3736,7 +3742,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       async handleManualFile(file) {
         if (!file) return;
         try {
-          UI.toast('Processando planilha de Combustível...', 'info');
+          UI.toast('Processando planilha de Combustível (aguarde alguns segundos)...', 'info');
           const buf = await file.arrayBuffer();
           const ok = await this.processBuffer(buf, file.name, { silent: false, sourceLabel: 'Upload Manual' });
           if (ok) {
@@ -3754,227 +3760,541 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         return p === null || isNaN(p) ? 0 : p;
       },
 
-      // Lê a fórmula da célula diretamente no SheetJS (contorna arquivos openpyxl sem cache)
-      getFormula(sheet, rowIdx, colIdx) {
-        if (!sheet) return '';
-        const rng = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
-        const addr = XLSX.utils.encode_cell({ r: rng.s.r + rowIdx, c: rng.s.c + colIdx });
-        const cell = sheet[addr];
-        return cell && cell.f ? String(cell.f) : '';
-      },
-
-      extractLitrosFromKmlFormula(formula) {
-        if (!formula) return 0;
-        const m = String(formula).match(/IF\(\s*([\d.]+)\s*>\s*0/i);
-        return m ? (parseFloat(m[1]) || 0) : 0;
-      },
-
-      extractGastoFromCustoKmFormula(formula) {
-        if (!formula) return 0;
-        const m = String(formula).match(/,\s*([\d.]+)\s*\/\s*[A-Z]+\d+/i);
-        return m ? (parseFloat(m[1]) || 0) : 0;
-      },
-
-      normalizeFuelCategory(raw) {
-        const s = Utils.normalizeStr(raw);
-        if (!s) return 'Outros';
-        if (s.includes('gnv') || s.includes('gas natural') || s === 'gas') return 'GNV';
-        if (s.includes('diesel') || s.includes('s10') || s.includes('s-10') || s.includes('s500')) return 'Diesel';
-        if (s.includes('gasolin')) return 'Gasolina';
-        if (s.includes('etanol') || s.includes('alcool')) return 'Etanol';
+      normalizeFuelCategory(rawDetailed, rawSummary = '') {
+        const d = Utils.normalizeStr(rawDetailed);
+        const s = Utils.normalizeStr(rawSummary);
+        // Prioriza a coluna detalhada para separar GNV / Gás Natural de OUTROS
+        if (d.includes('gnv') || d.includes('gas natural') || d === 'gas') return 'GNV';
+        if (d.includes('arla')) return 'Outros';
+        if (d.includes('diesel') || d.includes('$10') || d.includes('s10') || d.includes('s-10') || d.includes('s50') || s === 'diesel') return 'Diesel';
+        if (d.includes('gasolin') || s === 'gasolina') return 'Gasolina';
+        if (d.includes('etanol') || d.includes('alcool') || s === 'etanol') return 'Etanol';
         return 'Outros';
       },
 
-      // Detecta automaticamente aba pré-agregada (Base x Combustível) OU aba transacional linha a linha
-      extractBaseCombustivel(wb) {
+      excelSerialToShortBR(v) {
+        const p = Utils.parseDateSafe(v);
+        if (!p || !p.iso) return '';
+        const parts = p.iso.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}` : '';
+      },
+
+      // Extrai o cubo completo (Mês × Semana × Base × Modelo × Placa × Combustível) da aba 'Combustível'
+      extractRawFuelCube(wb) {
         const catOrder = ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'];
-        const knownSummaryNorms = new Set([
-          'dashboard executivo', 'resumo & combustiveis', 'analise por base',
-          'analise por modelo', 'analise por placa', 'rankings',
-          'evolucao temporal', 'alertas inteligentes'
+        const catIndexMap = { Diesel: 0, Gasolina: 1, Etanol: 2, GNV: 3, Outros: 4 };
+        const monthNames = ['', 'Jan/26', 'Fev/26', 'Mar/26', 'Abr/26', 'Mai/26', 'Jun/26', 'Jul/26', 'Ago/26', 'Set/26', 'Out/26', 'Nov/26', 'Dez/26'];
+
+        const rawSheetName = wb.SheetNames.find(n => {
+          const ns = Utils.normalizeStr(n);
+          return ns === 'combustivel' || (ns.includes('combustivel') && !ns.includes('resumo') && !ns.includes('base'));
+        }) || wb.SheetNames.find(n => {
+          const ns = Utils.normalizeStr(n);
+          return ns === 'abastecimentos' || ns === 'base combustivel';
+        });
+
+        if (!rawSheetName) {
+          return {
+            sourceMode: 'none', sourceSheet: '',
+            dictBases: [], dictModelos: [], dictPlacas: [], dictCats: catOrder,
+            rawCube: [], weekMeta: [], monthMeta: [], baseCombustivel: [], fuelTotals: []
+          };
+        }
+
+        const ws = wb.Sheets[rawSheetName];
+        const mat = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        if (mat.length < 2) {
+          return {
+            sourceMode: 'none', sourceSheet: rawSheetName,
+            dictBases: [], dictModelos: [], dictPlacas: [], dictCats: catOrder,
+            rawCube: [], weekMeta: [], monthMeta: [], baseCombustivel: [], fuelTotals: []
+          };
+        }
+
+        let hr = 0;
+        for (let i = 0; i < Math.min(10, mat.length); i++) {
+          const line = (mat[i] || []).map(c => Utils.normalizeStr(c)).join(' ');
+          if (line.includes('base') && (line.includes('litros') || line.includes('combustivel'))) { hr = i; break; }
+        }
+
+        const headers = (mat[hr] || []).map(h => Utils.normalizeStr(h));
+        const cSem = headers.findIndex(h => h === 'semana' || h.includes('semana'));
+        const cOut = headers.findIndex(h => h === 'outlier' || h === 'out');
+        const cMes = headers.findIndex(h => h === 'mes');
+        const cDataCo = headers.findIndex(h => h === 'data co' || h === 'dataco');
+        const cData = headers.findIndex(h => h === 'data');
+        const cFuelSum = headers.findIndex(h => h === 'tipo combustivel');
+        const cBase = headers.findIndex(h => h === 'base' || h === 'unidade');
+        const cCarro = headers.findIndex(h => h === 'carro' || h === 'modelo');
+        const cPlaca = headers.findIndex(h => h === 'placa');
+        const cFuelDet = headers.findIndex(h => h === 'tipo de combustivel' || h === 'produto' || h === 'combustivel');
+        const cLit = headers.findIndex(h => h.includes('litros abastec') || h === 'litros');
+        const cVal = headers.findIndex(h => h.includes('valor da transac') || h === 'valor' || h === 'gasto');
+        const cKm = headers.findIndex(h => h.includes('km percorrido') || h.includes('km rodado') || h === 'km');
+
+        if (cBase === -1 || cLit === -1) {
+          return {
+            sourceMode: 'none', sourceSheet: rawSheetName,
+            dictBases: [], dictModelos: [], dictPlacas: [], dictCats: catOrder,
+            rawCube: [], weekMeta: [], monthMeta: [], baseCombustivel: [], fuelTotals: []
+          };
+        }
+
+        const dictBases = []; const baseIdxMap = new Map();
+        const dictModelos = []; const modIdxMap = new Map();
+        const dictPlacas = []; const placaIdxMap = new Map();
+        const getIdx = (arr, map, val) => {
+          let idx = map.get(val);
+          if (idx === undefined) { idx = arr.length; arr.push(val); map.set(val, idx); }
+          return idx;
+        };
+
+        const cubeMap = new Map();
+        const weekRangeMap = new Map();
+        const monthSet = new Set();
+
+        const baseAggMap = {};
+        const fuelTotalsMap = {};
+        catOrder.forEach(c => {
+          fuelTotalsMap[c] = { cat: c, abast: 0, abastVal: 0, kmVal: 0, litVal: 0, litTot: 0, gastoTot: 0, gastoVal: 0 };
+        });
+
+        for (let r = hr + 1; r < mat.length; r++) {
+          const row = mat[r];
+          if (!row) continue;
+
+          const lit = this.num(row[cLit]);
+          const val = cVal !== -1 ? this.num(row[cVal]) : 0;
+          const rawBase = row[cBase];
+          const hasRawBase = rawBase === 0 || (rawBase !== '' && rawBase !== null && rawBase !== undefined);
+          if (!hasRawBase && lit <= 0 && val <= 0) continue;
+
+          const baseName = rawBase === 0 ? '0' : (hasRawBase ? String(rawBase).trim() : 'Não Identificada (Dez/26)');
+          const rawMod = cCarro !== -1 ? String(row[cCarro] ?? '').trim() : '';
+          const modName = rawMod || 'Não Identificado';
+          const placa = cPlaca !== -1 ? (Utils.normalizePlate(row[cPlaca]) || 'SEM_PLACA') : 'SEM_PLACA';
+          const cat = this.normalizeFuelCategory(
+            cFuelDet !== -1 ? row[cFuelDet] : '',
+            cFuelSum !== -1 ? row[cFuelSum] : ''
+          );
+          const cIdx = catIndexMap[cat] ?? 4;
+
+          let mNum = cMes !== -1 ? Math.round(this.num(row[cMes])) : 0;
+          let wNum = cSem !== -1 ? Math.round(this.num(row[cSem])) : 0;
+          if (mNum <= 0 && cData !== -1 && row[cData] !== '') {
+            const pDt = Utils.parseDateSafe(row[cData]);
+            if (pDt && pDt.iso) mNum = parseInt(pDt.iso.slice(5, 7), 10) || 0;
+          }
+          if (mNum > 0 && mNum <= 12) monthSet.add(mNum);
+
+          if (wNum > 0) {
+            const dVal = cDataCo !== -1 ? row[cDataCo] : (cData !== -1 ? row[cData] : '');
+            const pDt = Utils.parseDateSafe(dVal);
+            if (pDt && pDt.iso) {
+              const wr = weekRangeMap.get(wNum);
+              if (!wr) weekRangeMap.set(wNum, { min: pDt.iso, max: pDt.iso });
+              else {
+                if (pDt.iso < wr.min) wr.min = pDt.iso;
+                if (pDt.iso > wr.max) wr.max = pDt.iso;
+              }
+            } else if (!weekRangeMap.has(wNum)) {
+              weekRangeMap.set(wNum, { min: '', max: '' });
+            }
+          }
+
+          const outStr = cOut !== -1 ? Utils.normalizeStr(row[cOut]) : '';
+          const isOutFlag = outStr === 'out' || outStr.includes('outlier');
+          const km = cKm !== -1 ? this.num(row[cKm]) : 0;
+          const isValid = (cOut === -1 || outStr === 'in') && km > 0 && lit > 0;
+          const litPos = lit > 0 ? lit : 0;
+          const valPos = val > 0 ? val : 0;
+
+          const bIdx = getIdx(dictBases, baseIdxMap, baseName);
+          const modIdx = getIdx(dictModelos, modIdxMap, modName);
+          const pIdx = getIdx(dictPlacas, placaIdxMap, placa);
+
+          const key = `${mNum}|${wNum}|${bIdx}|${modIdx}|${pIdx}|${cIdx}`;
+          let rec = cubeMap.get(key);
+          if (!rec) {
+            // [m, w, bIdx, modIdx, pIdx, cIdx, ab, abV, outC, kmV, litV, litT, gasT, gasV]
+            rec = [mNum, wNum, bIdx, modIdx, pIdx, cIdx, 0, 0, 0, 0, 0, 0, 0, 0];
+            cubeMap.set(key, rec);
+          }
+          rec[6] += 1;
+          rec[11] += litPos;
+          rec[12] += valPos;
+          if (isOutFlag) rec[8] += 1;
+          if (isValid) {
+            rec[7] += 1;
+            rec[9] += km;
+            rec[10] += lit;
+            rec[13] += valPos;
+          }
+
+          // Totais consolidados por combustível
+          const ft = fuelTotalsMap[cat];
+          ft.abast += 1;
+          ft.litTot += litPos;
+          ft.gastoTot += valPos;
+          if (isValid) {
+            ft.abastVal += 1;
+            ft.kmVal += km;
+            ft.litVal += lit;
+            ft.gastoVal += valPos;
+          }
+
+          // Matriz consolidada Base x Combustível
+          if (!baseAggMap[baseName]) baseAggMap[baseName] = { base: baseName, fuels: {} };
+          if (!baseAggMap[baseName].fuels[cat]) {
+            baseAggMap[baseName].fuels[cat] = { abastecimentos: 0, kmValidos: 0, litrosValidos: 0, litrosTotais: 0, gastoTotal: 0, gastoValido: 0 };
+          }
+          const bf = baseAggMap[baseName].fuels[cat];
+          bf.abastecimentos += 1;
+          bf.litrosTotais += litPos;
+          bf.gastoTotal += valPos;
+          if (isValid) {
+            bf.kmValidos += km;
+            bf.litrosValidos += lit;
+            bf.gastoValido += valPos;
+          }
+        }
+
+        const rawCube = Array.from(cubeMap.values()).map(r => [
+          r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+          Math.round(r[9] * 100) / 100,
+          Math.round(r[10] * 1000) / 1000,
+          Math.round(r[11] * 1000) / 1000,
+          Math.round(r[12] * 100) / 100,
+          Math.round(r[13] * 100) / 100
         ]);
 
-        const finalizeMap = (map, sourceMode, sourceSheet) => {
-          const rows = Object.values(map).map(item => {
-            const fuelsOut = {};
-            let totalKm = 0, totalLitVal = 0, totalGastoVal = 0, totalGasto = 0, totalLitTot = 0, totalAbast = 0;
-            catOrder.forEach(cat => {
-              const f = item.fuels[cat];
-              if (f && (f.litrosValidos > 0 || f.gastoTotal > 0 || f.abastecimentos > 0 || f.kmlDirect > 0)) {
-                const kml = f.litrosValidos > 0 ? f.kmValidos / f.litrosValidos : (f.kmlDirect || 0);
-                const custoKm = f.kmValidos > 0 && f.gastoValido > 0 ? f.gastoValido / f.kmValidos : 0;
-                const precoL = f.litrosTotais > 0 ? f.gastoTotal / f.litrosTotais : 0;
-                fuelsOut[cat] = {
-                  abastecimentos: Math.round(f.abastecimentos),
-                  kmValidos: f.kmValidos,
-                  litrosValidos: f.litrosValidos,
-                  litrosTotais: f.litrosTotais,
-                  gastoTotal: f.gastoTotal,
-                  gastoValido: f.gastoValido,
-                  mediaKml: kml,
-                  custoKm,
-                  precoMedio: precoL
-                };
-                totalKm += f.kmValidos;
-                totalLitVal += f.litrosValidos;
-                totalGastoVal += f.gastoValido;
-                totalGasto += f.gastoTotal;
-                totalLitTot += f.litrosTotais;
-                totalAbast += f.abastecimentos;
-              }
-            });
-            return {
-              base: item.base,
-              fuels: fuelsOut,
-              kmValidos: totalKm,
-              litrosValidos: totalLitVal,
-              gastoValido: totalGastoVal,
-              gastoTotal: totalGasto,
-              litrosTotais: totalLitTot,
-              abastecimentos: Math.round(totalAbast),
-              mediaGeral: totalLitVal > 0 ? totalKm / totalLitVal : 0,
-              custoKm: totalKm > 0 && totalGastoVal > 0 ? totalGastoVal / totalKm : 0
-            };
-          }).sort((a, b) => b.gastoTotal - a.gastoTotal || b.kmValidos - a.kmValidos);
-          return rows.length > 0 ? { rows, sourceMode, sourceSheet } : null;
-        };
+        const fmtShort = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '';
+        const weekMeta = Array.from(weekRangeMap.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([w, rng]) => ({
+            w,
+            minDate: rng.min,
+            maxDate: rng.max,
+            label: rng.min ? `Sem ${String(w).padStart(2, '0')} (${fmtShort(rng.min)}–${fmtShort(rng.max)})` : `Semana ${String(w).padStart(2, '0')}`,
+            shortLabel: `S${String(w).padStart(2, '0')}`
+          }));
 
-        const ensureBucket = (map, baseName, cat) => {
-          if (!map[baseName]) map[baseName] = { base: baseName, fuels: {} };
-          if (!map[baseName].fuels[cat]) {
-            map[baseName].fuels[cat] = {
-              abastecimentos: 0, kmValidos: 0, litrosValidos: 0,
-              litrosTotais: 0, gastoTotal: 0, gastoValido: 0, kmlDirect: 0
+        const monthMeta = Array.from(monthSet)
+          .sort((a, b) => a - b)
+          .map(m => ({ m, label: monthNames[m] || `Mês ${m}` }));
+
+        const baseCombustivel = Object.values(baseAggMap).map(item => {
+          const fuelsOut = {};
+          let tKm = 0, tLv = 0, tGv = 0, tG = 0, tLt = 0, tAb = 0;
+          catOrder.forEach(cat => {
+            const f = item.fuels[cat];
+            if (!f) return;
+            fuelsOut[cat] = {
+              ...f,
+              mediaKml: f.litrosValidos > 0 ? f.kmValidos / f.litrosValidos : 0,
+              custoKm: f.kmValidos > 0 && f.gastoValido > 0 ? f.gastoValido / f.kmValidos : 0,
+              precoMedio: f.litrosTotais > 0 ? f.gastoTotal / f.litrosTotais : 0
+            };
+            tKm += f.kmValidos; tLv += f.litrosValidos; tGv += f.gastoValido;
+            tG += f.gastoTotal; tLt += f.litrosTotais; tAb += f.abastecimentos;
+          });
+          return {
+            base: item.base, fuels: fuelsOut,
+            kmValidos: tKm, litrosValidos: tLv, gastoValido: tGv,
+            gastoTotal: tG, litrosTotais: tLt, abastecimentos: tAb,
+            mediaGeral: tLv > 0 ? tKm / tLv : 0,
+            custoKm: tKm > 0 && tGv > 0 ? tGv / tKm : 0
+          };
+        }).sort((a, b) => b.gastoTotal - a.gastoTotal || b.kmValidos - a.kmValidos);
+
+        const fuelTotals = catOrder.map(cat => {
+          const f = fuelTotalsMap[cat];
+          const kml = f.litVal > 0 ? f.kmVal / f.litVal : 0;
+          const pMed = f.litTot > 0 ? f.gastoTot / f.litTot : 0;
+          return {
+            ...f,
+            mediaKml: kml,
+            precoMedio: pMed,
+            custoKmEst: f.kmVal > 0 && f.gastoVal > 0 ? f.gastoVal / f.kmVal : (kml > 0 ? pMed / kml : 0)
+          };
+        });
+
+        return {
+          sourceMode: 'transacional',
+          sourceSheet: rawSheetName,
+          dictBases, dictModelos, dictPlacas, dictCats: catOrder,
+          rawCube, weekMeta, monthMeta, baseCombustivel, fuelTotals
+        };
+      },
+
+      // Recalcula todas as visões da aba Performance sob demanda a partir do rawCube (Mês / Semana / Bases)
+      computePerformanceSlice(fd, { periodMode = 'consolidado', monthVal = '', weekVal = '', selectedBases = [], trendFuel = '' } = {}) {
+        const hasCube = !!(fd && Array.isArray(fd.rawCube) && fd.rawCube.length > 0);
+        if (!hasCube) return null;
+
+        const { dictBases, dictModelos, dictPlacas, dictCats, rawCube, weekMeta = [], monthMeta = [] } = fd;
+        const baseSet = (Array.isArray(selectedBases) && selectedBases.length > 0) ? new Set(selectedBases) : null;
+        const mFilter = periodMode === 'mes' && monthVal ? Number(monthVal) : 0;
+        const wFilter = periodMode === 'semana' && weekVal ? Number(weekVal) : 0;
+        const catOrder = ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'];
+
+        const fuelAgg = {};
+        catOrder.forEach(c => {
+          fuelAgg[c] = { cat: c, abast: 0, abastVal: 0, kmVal: 0, litVal: 0, litTot: 0, gastoTot: 0, gastoVal: 0 };
+        });
+
+        const baseAgg = {};
+        const modAgg = {};
+        const placaAgg = {};
+        const periodBaseAgg = {}; // para evolução mensal/semanal das bases
+
+        // 1 passada rápida sobre rawCube (~16k tuplas -> < 4ms)
+        for (let i = 0; i < rawCube.length; i++) {
+          const r = rawCube[i];
+          const m = r[0], w = r[1];
+          const bName = dictBases[r[2]];
+          const modName = dictModelos[r[3]];
+          const pName = dictPlacas[r[4]];
+          const cName = dictCats[r[5]] || 'Outros';
+          const ab = r[6], abV = r[7], outC = r[8], kmV = r[9], litV = r[10], litT = r[11], gasT = r[12], gasV = r[13];
+
+          if (baseSet && !baseSet.has(bName)) continue;
+
+          // Série temporal (Evolução por Semana ou por Mês — sempre usa todos os meses/semanas válidos para mostrar a curva)
+          const pKey = periodMode === 'semana' ? w : m;
+          if (pKey > 0 && kmV > 0 && litV > 0 && (!trendFuel || cName === trendFuel)) {
+            if (!periodBaseAgg[pKey]) periodBaseAgg[pKey] = { _total: { km: 0, lit: 0 }, bases: {} };
+            periodBaseAgg[pKey]._total.km += kmV;
+            periodBaseAgg[pKey]._total.lit += litV;
+            if (!periodBaseAgg[pKey].bases[bName]) periodBaseAgg[pKey].bases[bName] = { km: 0, lit: 0, gasV: 0 };
+            periodBaseAgg[pKey].bases[bName].km += kmV;
+            periodBaseAgg[pKey].bases[bName].lit += litV;
+            periodBaseAgg[pKey].bases[bName].gasV += gasV;
+          }
+
+          // Aplica filtro de período específico (mês selecionado ou semana selecionada)
+          if (mFilter > 0 && m !== mFilter) continue;
+          if (wFilter > 0 && w !== wFilter) continue;
+          // No modo Por Semana (todas), ignora linhas sem semana (Dez/26)
+          if (periodMode === 'semana' && w === 0) continue;
+
+          // Combustíveis
+          const ft = fuelAgg[cName];
+          ft.abast += ab; ft.abastVal += abV; ft.kmVal += kmV; ft.litVal += litV;
+          ft.litTot += litT; ft.gastoTot += gasT; ft.gastoVal += gasV;
+
+          // Bases & Base x Combustível
+          if (!baseAgg[bName]) {
+            baseAgg[bName] = {
+              base: bName, veiculosSet: new Set(), abastecimentos: 0, abastValidos: 0,
+              kmValidos: 0, litrosValidos: 0, litrosTotais: 0, gastoTotal: 0, gastoValido: 0,
+              fuels: {}
             };
           }
-          return map[baseName].fuels[cat];
-        };
-
-        // Tentativa 1: aba dedicada "Base x Combustível" / "Performance Base"
-        for (const sName of wb.SheetNames) {
-          const ns = Utils.normalizeStr(sName);
-          if (!/(base.*combust|combust.*base|performance.*base|matriz.*combust)/.test(ns)) continue;
-          const ws = wb.Sheets[sName];
-          const mat = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-          let hr = -1;
-          for (let i = 0; i < Math.min(20, mat.length); i++) {
-            const line = (mat[i] || []).map(c => Utils.normalizeStr(c)).join(' ');
-            if (line.includes('base') && (line.includes('combust') || line.includes('diesel'))) { hr = i; break; }
+          const ba = baseAgg[bName];
+          if (pName && pName !== 'SEM_PLACA') ba.veiculosSet.add(pName);
+          ba.abastecimentos += ab; ba.abastValidos += abV; ba.kmValidos += kmV;
+          ba.litrosValidos += litV; ba.litrosTotais += litT; ba.gastoTotal += gasT; ba.gastoValido += gasV;
+          if (!ba.fuels[cName]) {
+            ba.fuels[cName] = { abastecimentos: 0, kmValidos: 0, litrosValidos: 0, litrosTotais: 0, gastoTotal: 0, gastoValido: 0 };
           }
-          if (hr === -1) continue;
-          const headers = (mat[hr] || []).map(h => Utils.normalizeStr(h));
-          const cBase = headers.findIndex(h => h.includes('base') || h.includes('unidade'));
-          const cFuel = headers.findIndex(h => h.includes('combust') || h.includes('produto'));
-          const cDieselCol = headers.findIndex(h => h.includes('diesel'));
-          const cGasCol = headers.findIndex(h => h.includes('gasolin'));
-          const cEtaCol = headers.findIndex(h => h.includes('etanol') || h.includes('alcool'));
-          const cGnvCol = headers.findIndex(h => h.includes('gnv'));
+          const bfc = ba.fuels[cName];
+          bfc.abastecimentos += ab; bfc.kmValidos += kmV; bfc.litrosValidos += litV;
+          bfc.litrosTotais += litT; bfc.gastoTotal += gasT; bfc.gastoValido += gasV;
 
-          const map = {};
-          if (cFuel !== -1 && cBase !== -1) {
-            const cKm = headers.findIndex(h => h.includes('km') && !h.includes('km/l') && !h.includes('kml'));
-            const cLitVal = headers.findIndex(h => h.includes('litro') && h.includes('valid'));
-            const cLitTot = headers.findIndex(h => h.includes('litro') && !h.includes('valid'));
-            const cGasto = headers.findIndex(h => h.includes('gasto') || h.includes('valor'));
-            const cKml = headers.findIndex(h => h.includes('km/l') || h.includes('kml') || h.includes('media'));
-            const cAb = headers.findIndex(h => h.includes('abast'));
-            for (let r = hr + 1; r < mat.length; r++) {
-              const row = mat[r] || [];
-              const bn = String(row[cBase] || '').trim();
-              if (!bn || Utils.normalizeStr(bn).startsWith('total')) continue;
-              const cat = this.normalizeFuelCategory(row[cFuel]);
-              const b = ensureBucket(map, bn, cat);
-              const km = cKm !== -1 ? this.num(row[cKm]) : 0;
-              const lv = cLitVal !== -1 ? this.num(row[cLitVal]) : (cLitTot !== -1 ? this.num(row[cLitTot]) : 0);
-              const lt = cLitTot !== -1 ? this.num(row[cLitTot]) : lv;
-              const g = cGasto !== -1 ? this.num(row[cGasto]) : 0;
-              b.kmValidos += km;
-              b.litrosValidos += lv;
-              b.litrosTotais += lt;
-              b.gastoTotal += g;
-              b.gastoValido += g;
-              b.abastecimentos += cAb !== -1 ? this.num(row[cAb]) : 0;
-              if (cKml !== -1) b.kmlDirect = this.num(row[cKml]);
+          // Modelos
+          if (!modAgg[modName]) {
+            modAgg[modName] = {
+              modelo: modName, veiculosSet: new Set(), abastecimentos: 0,
+              kmValidos: 0, litrosValidos: 0, litrosTotais: 0, gastoTotal: 0, gastoValido: 0
+            };
+          }
+          const ma = modAgg[modName];
+          if (pName && pName !== 'SEM_PLACA') ma.veiculosSet.add(pName);
+          ma.abastecimentos += ab; ma.kmValidos += kmV; ma.litrosValidos += litV;
+          ma.litrosTotais += litT; ma.gastoTotal += gasT; ma.gastoValido += gasV;
+
+          // Placas
+          if (pName && pName !== 'SEM_PLACA') {
+            if (!placaAgg[pName]) {
+              placaAgg[pName] = {
+                placa: pName, baseCounts: {}, modCounts: {},
+                abastecimentos: 0, abastValidos: 0, outCount: 0,
+                kmValidos: 0, litrosValidos: 0, litrosTotais: 0, gastoTotal: 0, gastoValido: 0
+              };
             }
-            const res = finalizeMap(map, 'matriz', sName);
-            if (res) return res;
-          } else if (cBase !== -1 && (cDieselCol !== -1 || cGasCol !== -1 || cEtaCol !== -1 || cGnvCol !== -1)) {
-            for (let r = hr + 1; r < mat.length; r++) {
-              const row = mat[r] || [];
-              const bn = String(row[cBase] || '').trim();
-              if (!bn || Utils.normalizeStr(bn).startsWith('total')) continue;
-              [[cDieselCol, 'Diesel'], [cGasCol, 'Gasolina'], [cEtaCol, 'Etanol'], [cGnvCol, 'GNV']].forEach(([ci, cat]) => {
-                if (ci !== -1) {
-                  const val = this.num(row[ci]);
-                  if (val > 0) {
-                    const b = ensureBucket(map, bn, cat);
-                    b.kmlDirect = val;
-                    b.abastecimentos = 1;
-                  }
-                }
-              });
-            }
-            const res = finalizeMap(map, 'matriz', sName);
-            if (res) return res;
+            const pa = placaAgg[pName];
+            pa.abastecimentos += ab; pa.abastValidos += abV; pa.outCount += outC;
+            pa.kmValidos += kmV; pa.litrosValidos += litV; pa.litrosTotais += litT;
+            pa.gastoTotal += gasT; pa.gastoValido += gasV;
+            if (bName !== 'Não Identificada (Dez/26)') pa.baseCounts[bName] = (pa.baseCounts[bName] || 0) + ab;
+            if (modName !== 'Não Identificado') pa.modCounts[modName] = (pa.modCounts[modName] || 0) + ab;
           }
         }
 
-        // Tentativa 2: aba transacional linha a linha (abastecimentos) — ignora registros marcados como OUT
-        for (const sName of wb.SheetNames) {
-          const ns = Utils.normalizeStr(sName);
-          if (knownSummaryNorms.has(ns)) continue;
-          const ws = wb.Sheets[sName];
-          const mat = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-          if (mat.length < 3) continue;
-          let hr = -1;
-          for (let i = 0; i < Math.min(15, mat.length); i++) {
-            const line = (mat[i] || []).map(c => Utils.normalizeStr(c)).join(' ');
-            const hasBase = line.includes('base') || line.includes('unidade') || line.includes('centro de custo') || line.includes('cc');
-            const hasFuel = line.includes('combust') || line.includes('produto') || line.includes('mercadoria');
-            const hasLit = line.includes('litro') || line.includes('qtd');
-            if (hasBase && hasFuel && hasLit) { hr = i; break; }
-          }
-          if (hr === -1) continue;
-          const headers = (mat[hr] || []).map(h => Utils.normalizeStr(h));
-          const cBase = headers.findIndex(h => h.includes('base') || h.includes('unidade') || h.includes('centro de custo') || h === 'cc');
-          const cFuel = headers.findIndex(h => h.includes('combust') || h.includes('produto') || h.includes('mercadoria'));
-          const cLit = headers.findIndex(h => h.includes('litro') || h.includes('qtd'));
-          const cKm = headers.findIndex(h => h.includes('km rodado') || h.includes('distancia') || (h.includes('km') && !h.includes('hod') && !h.includes('anterior') && !h.includes('atual') && !h.includes('km/l')));
-          const cVal = headers.findIndex(h => h.includes('valor') || h.includes('total') || h.includes('gasto'));
-          const cOut = headers.findIndex(h => h === 'out' || h.includes('outlier') || h.includes('status') || h.includes('classific') || h.includes('obs'));
-          if (cBase === -1 || cFuel === -1 || cLit === -1) continue;
+        let totalGasto = 0, totalLitros = 0, totalAbast = 0, totalKmVal = 0, totalLitVal = 0, totalGastoVal = 0;
+        const basesOut = Object.values(baseAgg).map(b => {
+          totalGasto += b.gastoTotal; totalLitros += b.litrosTotais; totalAbast += b.abastecimentos;
+          totalKmVal += b.kmValidos; totalLitVal += b.litrosValidos; totalGastoVal += b.gastoValido;
+          const fuelsOut = {};
+          catOrder.forEach(cat => {
+            const f = b.fuels[cat];
+            if (!f) return;
+            fuelsOut[cat] = {
+              ...f,
+              mediaKml: f.litrosValidos > 0 ? f.kmValidos / f.litrosValidos : 0,
+              custoKm: f.kmValidos > 0 && f.gastoValido > 0 ? f.gastoValido / f.kmValidos : 0,
+              precoMedio: f.litrosTotais > 0 ? f.gastoTotal / f.litrosTotais : 0
+            };
+          });
+          return {
+            base: b.base,
+            veiculos: b.veiculosSet.size,
+            abastecimentos: b.abastecimentos,
+            kmValidos: b.kmValidos,
+            litrosValidos: b.litrosValidos,
+            litrosTotais: b.litrosTotais,
+            gastoTotal: b.gastoTotal,
+            gastoValido: b.gastoValido,
+            mediaKml: b.litrosValidos > 0 ? b.kmValidos / b.litrosValidos : 0,
+            custoKm: b.kmValidos > 0 && b.gastoValido > 0 ? b.gastoValido / b.kmValidos : 0,
+            economiaPotencial: 0,
+            fuels: fuelsOut
+          };
+        });
 
-          const map = {};
-          for (let r = hr + 1; r < mat.length; r++) {
-            const row = mat[r] || [];
-            const bn = String(row[cBase] || '').trim();
-            if (!bn) continue;
-            const lit = this.num(row[cLit]);
-            const val = cVal !== -1 ? this.num(row[cVal]) : 0;
-            if (lit <= 0 && val <= 0) continue;
-            const cat = this.normalizeFuelCategory(row[cFuel]);
-            const b = ensureBucket(map, bn, cat);
-            b.abastecimentos++;
-            b.litrosTotais += lit;
-            b.gastoTotal += val;
-            const flagStr = cOut !== -1 ? Utils.normalizeStr(row[cOut]) : '';
-            const isOut = flagStr === 'out' || flagStr.includes('outlier') || flagStr.includes('invalido');
-            const km = cKm !== -1 ? this.num(row[cKm]) : 0;
-            if (!isOut && km > 0 && lit > 0) {
-              b.kmValidos += km;
-              b.litrosValidos += lit;
-              b.gastoValido += val;
-            }
-          }
-          const res = finalizeMap(map, 'transacional', sName);
-          if (res) return res;
-        }
+        const modelKmlMap = {};
+        const modelosOut = Object.values(modAgg).map(m => {
+          const mediaKml = m.litrosValidos > 0 ? m.kmValidos / m.litrosValidos : 0;
+          modelKmlMap[m.modelo] = mediaKml;
+          return {
+            modelo: m.modelo,
+            veiculos: m.veiculosSet.size,
+            abastecimentos: m.abastecimentos,
+            kmValidos: m.kmValidos,
+            litrosValidos: m.litrosValidos,
+            litrosTotais: m.litrosTotais,
+            gastoTotal: m.gastoTotal,
+            gastoValido: m.gastoValido,
+            mediaKml,
+            custoKm: m.kmValidos > 0 && m.gastoValido > 0 ? m.gastoValido / m.kmValidos : 0
+          };
+        });
 
-        return { rows: [], sourceMode: 'none', sourceSheet: '' };
+        const econByBase = {};
+        let economiaTotal = 0;
+        let placasCriticasCount = 0;
+
+        const placasOut = Object.values(placaAgg).map(p => {
+          const topKey = (obj, fallback) => {
+            let bestK = fallback, bestV = -1;
+            for (const [k, v] of Object.entries(obj)) { if (v > bestV) { bestV = v; bestK = k; } }
+            return bestK;
+          };
+          const base = topKey(p.baseCounts, 'Não Identificada (Dez/26)');
+          const modelo = topKey(p.modCounts, 'Não Identificado');
+          const mediaPlaca = p.litrosValidos > 0 ? p.kmValidos / p.litrosValidos : 0;
+          const mediaModelo = modelKmlMap[modelo] || 0;
+          const desvioModelo = (mediaPlaca > 0 && mediaModelo > 0 && modelo !== 'Não Identificado')
+            ? (mediaPlaca - mediaModelo) / mediaModelo : null;
+          const pctOut = p.abastecimentos > 0 ? p.outCount / p.abastecimentos : 0;
+
+          let econ = 0;
+          const alertTags = [];
+          if (desvioModelo !== null && desvioModelo <= -0.10 && p.abastValidos >= 3 && p.kmValidos > 0 && mediaModelo > 0) {
+            const litIdeal = p.kmValidos / mediaModelo;
+            const litExcesso = Math.max(0, p.litrosValidos - litIdeal);
+            const precoUnit = p.litrosValidos > 0 ? p.gastoValido / p.litrosValidos : 0;
+            econ = litExcesso * precoUnit;
+            economiaTotal += econ;
+            econByBase[base] = (econByBase[base] || 0) + econ;
+            placasCriticasCount++;
+            alertTags.push('Consumo >10% acima do modelo');
+          }
+          if (pctOut >= 0.30 && p.abastecimentos >= 5) alertTags.push('Alto índice de OUT (>=30%)');
+
+          return {
+            placa: p.placa, base, modelo,
+            abastecimentos: p.abastecimentos, abastValidos: p.abastValidos,
+            pctOut, litrosTotais: p.litrosTotais, gastoTotal: p.gastoTotal,
+            kmValidos: p.kmValidos, mediaPlaca, mediaModelo, desvioModelo,
+            economiaPotencial: econ, alerta: alertTags.join(' | ') || 'Normal'
+          };
+        });
+
+        basesOut.forEach(b => { b.economiaPotencial = econByBase[b.base] || 0; });
+
+        const fuelSummaryList = catOrder.map(cat => {
+          const f = fuelAgg[cat];
+          const kml = f.litVal > 0 ? f.kmVal / f.litVal : 0;
+          const pMed = f.litTot > 0 ? f.gastoTot / f.litTot : 0;
+          const rKm = f.kmVal > 0 && f.gastoVal > 0 ? f.gastoVal / f.kmVal : (kml > 0 ? pMed / kml : 0);
+          return {
+            ...f,
+            gasto: f.gastoTot,
+            mediaKml: kml,
+            precoMedio: pMed,
+            custoKmEst: rKm,
+            partCusto: totalGasto > 0 ? (f.gastoTot / totalGasto) * 100 : 0,
+            detalhes: (fd.combustiveis || []).filter(c => (c.categoria || this.normalizeFuelCategory(c.tipo)) === cat)
+          };
+        });
+
+        // Série temporal para o gráfico de desempenho por semana ou por mês
+        const periodKeys = periodMode === 'semana'
+          ? weekMeta.map(x => x.w)
+          : monthMeta.filter(x => x.m <= 11).map(x => x.m);
+        const periodLabels = periodMode === 'semana'
+          ? weekMeta.map(x => x.shortLabel)
+          : monthMeta.filter(x => x.m <= 11).map(x => x.label);
+
+        const trendBases = baseSet
+          ? [...baseSet].filter(b => b !== 'Não Identificada (Dez/26)').slice(0, 8)
+          : [...basesOut].filter(b => b.kmValidos > 0 && b.base !== '0' && b.base !== 'Não Identificada (Dez/26)')
+              .sort((a, b) => b.kmValidos - a.kmValidos).slice(0, 6).map(b => b.base);
+
+        const trendData = {
+          mode: periodMode === 'semana' ? 'semana' : 'mes',
+          keys: periodKeys,
+          labels: periodLabels,
+          fleetSeries: periodKeys.map(pk => {
+            const p = periodBaseAgg[pk]?._total;
+            return p && p.lit > 0 ? Number((p.km / p.lit).toFixed(2)) : null;
+          }),
+          baseSeries: trendBases.map(bName => ({
+            base: bName,
+            data: periodKeys.map(pk => {
+              const p = periodBaseAgg[pk]?.bases?.[bName];
+              return p && p.lit > 0 ? Number((p.km / p.lit).toFixed(2)) : null;
+            })
+          }))
+        };
+
+        return {
+          bases: basesOut,
+          modelos: modelosOut,
+          placas: placasOut,
+          fuelSummaryList,
+          trendData,
+          totals: {
+            totalGasto, totalLitros, totalAbast, totalKmVal, totalLitVal, totalGastoVal,
+            mediaGeralKml: totalLitVal > 0 ? totalKmVal / totalLitVal : 0,
+            custoMedioKm: totalKmVal > 0 && totalGastoVal > 0 ? totalGastoVal / totalKmVal : 0,
+            precoMedioL: totalLitros > 0 ? totalGasto / totalLitros : 0,
+            economiaTotal, placasCriticasCount
+          }
+        };
       },
 
       async processBuffer(arrayBuffer, fileName = 'Relatorio_Gerencial_Combustivel_2026.xlsx', { silent = false, sourceLabel = 'Importação' } = {}) {
-        const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+        // Otimizado para abas grandes (49k linhas): lê valores em cache sem alocar objetos Date/Style/Formula
+        const wb = XLSX.read(new Uint8Array(arrayBuffer), {
+          type: 'array',
+          cellDates: false,
+          cellFormula: false,
+          cellStyles: false,
+          cellHTML: false
+        });
         const shBase = Importer.findSheet(wb, 'analise por base');
         const shModelo = Importer.findSheet(wb, 'analise por modelo');
         const shPlaca = Importer.findSheet(wb, 'analise por placa');
@@ -3982,8 +4302,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const shResumo = Importer.findSheet(wb, 'resumo');
         const shAlertas = Importer.findSheet(wb, 'alertas inteligentes');
 
-        if (!shBase && !shPlaca && !shTemp) {
-          if (!silent) UI.showErrorModal('Abas Ausentes', 'Não foram localizadas as abas do Relatório Gerencial de Combustível (ex: "Análise por Base", "Análise por Placa", "Evolução Temporal").');
+        // 0. Extrai o cubo transacional completo da aba 'Combustível' (se existir)
+        const rawRes = this.extractRawFuelCube(wb);
+        const bcMapByBase = {};
+        (rawRes.baseCombustivel || []).forEach(r => { bcMapByBase[r.base] = r; });
+
+        if (!shBase && !shPlaca && !shTemp && rawRes.rawCube.length === 0) {
+          if (!silent) UI.showErrorModal('Abas Ausentes', 'Não foram localizadas as abas do Relatório Gerencial de Combustível (ex: "Análise por Base", "Análise por Placa", "Combustível").');
           return false;
         }
 
@@ -4000,7 +4325,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           return -1;
         };
 
-        // 1. Análise por Base (com extração exata de gastoValido da fórmula de Custo/km)
+        // 1. Análise por Base (usa valor em cache da planilha + gastoValido exato da aba Combustível)
         const bases = [];
         if (shBase) {
           const mat = XLSX.utils.sheet_to_json(shBase, { header: 1, defval: '' });
@@ -4008,17 +4333,19 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           if (hr !== -1) {
             for (let r = hr + 1; r < mat.length; r++) {
               const row = mat[r];
-              const baseName = String(row[1] || '').trim();
+              const rawB = row[1];
+              const baseName = rawB === 0 ? '0' : String(rawB || '').trim();
               if (!baseName || Utils.normalizeStr(baseName).startsWith('total') || baseName.startsWith('*')) continue;
               const gasto = this.num(row[5]);
               const litros = this.num(row[4]);
               if (gasto <= 0 && litros <= 0) continue;
               const kmVal = this.num(row[7]);
               const litVal = this.num(row[8]);
-              const fCustoKm = this.getFormula(shBase, r, 10);
-              const gastoValido = this.extractGastoFromCustoKmFormula(fCustoKm);
-              const mediaKml = this.num(row[9]) || (litVal > 0 ? kmVal / litVal : 0);
-              const custoKm = this.num(row[10]) || (kmVal > 0 && gastoValido > 0 ? gastoValido / kmVal : (kmVal > 0 ? gasto / kmVal : 0));
+              const rawBc = bcMapByBase[baseName];
+              const mediaKml = this.num(row[9]) || (litVal > 0 ? kmVal / litVal : (rawBc?.mediaGeral || 0));
+              const custoKmCached = this.num(row[10]);
+              const gastoValido = rawBc?.gastoValido || (custoKmCached > 0 && kmVal > 0 ? custoKmCached * kmVal : 0);
+              const custoKm = custoKmCached || (kmVal > 0 && gastoValido > 0 ? gastoValido / kmVal : 0);
               bases.push({
                 ranking: String(row[0] || '').trim(),
                 base: baseName,
@@ -4037,7 +4364,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           }
         }
 
-        // 2. Análise por Modelo (com extração exata de litrosValidos e gastoValido das fórmulas s/ OUT!)
+        // 2. Análise por Modelo (usa valor em cache de km/L e Custo/km)
         const modelos = [];
         if (shModelo) {
           const mat = XLSX.utils.sheet_to_json(shModelo, { header: 1, defval: '' });
@@ -4051,12 +4378,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               const litros = this.num(row[4]);
               if (gasto <= 0 && litros <= 0) continue;
               const kmVal = this.num(row[7]);
-              const fKml = this.getFormula(shModelo, r, 8);
-              const fCustoKm = this.getFormula(shModelo, r, 9);
-              const litVal = this.extractLitrosFromKmlFormula(fKml);
-              const gastoValido = this.extractGastoFromCustoKmFormula(fCustoKm);
-              const mediaKml = this.num(row[8]) || (litVal > 0 ? kmVal / litVal : 0);
-              const custoKm = this.num(row[9]) || (kmVal > 0 && gastoValido > 0 ? gastoValido / kmVal : 0);
+              const mediaKml = this.num(row[8]);
+              const custoKm = this.num(row[9]);
+              const litVal = mediaKml > 0 && kmVal > 0 ? kmVal / mediaKml : 0;
+              const gastoValido = custoKm > 0 && kmVal > 0 ? custoKm * kmVal : 0;
               modelos.push({
                 ranking: String(row[0] || '').trim(),
                 modelo: modName,
@@ -4090,9 +4415,11 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               if (desvio === null && mediaPlaca > 0 && mediaModelo > 0) {
                 desvio = (mediaPlaca - mediaModelo) / mediaModelo;
               }
+              const rawBaseP = row[1];
+              const baseP = rawBaseP === 0 ? '0' : (String(rawBaseP || 'Não Identificada').trim() || 'Não Identificada');
               placas.push({
                 placa,
-                base: String(row[1] || 'Não Identificada').trim() || 'Não Identificada',
+                base: baseP,
                 modelo: String(row[2] || 'Não Identificado').trim() || 'Não Identificado',
                 abastecimentos: Math.round(this.num(row[3])),
                 abastValidos: Math.round(this.num(row[4])),
@@ -4139,7 +4466,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           }
         }
 
-        // 5. Resumo & Combustíveis (Tipos com litrosValidos exato das fórmulas + Insights)
+        // 5. Resumo & Combustíveis (Tipos + Insights)
         const combustiveis = [];
         const insights = [];
         if (shResumo) {
@@ -4157,10 +4484,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               const litros = this.num(row[2]);
               if (gasto <= 0 && litros <= 0) continue;
               const kmVal = this.num(row[5]);
-              const fKml = this.getFormula(shResumo, r, 6);
-              const litVal = this.extractLitrosFromKmlFormula(fKml);
-              const mediaKml = this.num(row[6]) || (litVal > 0 ? kmVal / litVal : 0);
+              const mediaKml = this.num(row[6]);
               const precoMedio = this.num(row[7]) || (litros > 0 ? gasto / litros : 0);
+              const litVal = mediaKml > 0 && kmVal > 0 ? kmVal / mediaKml : 0;
               combustiveis.push({
                 tipo,
                 categoria: this.normalizeFuelCategory(tipo),
@@ -4246,12 +4572,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           }
         }
 
-        // 7. Matriz Base x Combustível (auto-detectada quando a planilha contiver aba analítica ou matriz)
-        const baseCombRes = this.extractBaseCombustivel(wb);
-
         const payload = {
           key: 'main',
-          parserVersion: 3,
+          parserVersion: 4,
           fileName,
           syncedAt: new Date().toISOString(),
           bases,
@@ -4262,9 +4585,17 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           insights,
           alertas,
           quedas,
-          baseCombustivel: baseCombRes.rows || [],
-          baseCombSourceMode: baseCombRes.sourceMode || 'none',
-          baseCombSourceSheet: baseCombRes.sourceSheet || ''
+          baseCombustivel: rawRes.baseCombustivel || [],
+          fuelTotals: rawRes.fuelTotals || [],
+          baseCombSourceMode: rawRes.sourceMode || 'none',
+          baseCombSourceSheet: rawRes.sourceSheet || '',
+          dictBases: rawRes.dictBases || [],
+          dictModelos: rawRes.dictModelos || [],
+          dictPlacas: rawRes.dictPlacas || [],
+          dictCats: rawRes.dictCats || ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'],
+          rawCube: rawRes.rawCube || [],
+          weekMeta: rawRes.weekMeta || [],
+          monthMeta: rawRes.monthMeta || []
         };
 
         await repo.put('fuelData', payload);
@@ -8122,6 +8453,42 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.fuelUI[key] = val;
         App.renderCurrentPage();
       },
+      setFuelPerfPeriodMode(mode) {
+        AppState.fuelUI.perfPeriodMode = mode;
+        if (mode === 'consolidado') {
+          AppState.fuelUI.perfMonth = '';
+          AppState.fuelUI.perfWeek = '';
+        } else if (mode === 'mes') {
+          AppState.fuelUI.perfWeek = '';
+        } else if (mode === 'semana') {
+          AppState.fuelUI.perfMonth = '';
+        }
+        App.renderCurrentPage();
+      },
+      toggleFuelPerfBase(baseName) {
+        const cur = Array.isArray(AppState.fuelUI.perfSelectedBases) ? [...AppState.fuelUI.perfSelectedBases] : [];
+        const idx = cur.indexOf(baseName);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(baseName);
+        AppState.fuelUI.perfSelectedBases = cur;
+        App.renderCurrentPage();
+      },
+      clearFuelPerfBases() {
+        AppState.fuelUI.perfSelectedBases = [];
+        AppState.fuelUI.perfBaseSearch = '';
+        App.renderCurrentPage();
+      },
+      selectTopFuelPerfBases(n = 5) {
+        const fd = AppState.fuelData;
+        if (!fd) return;
+        const top = (fd.bases || [])
+          .filter(b => b.kmValidos > 0 && b.base !== '0' && b.base !== 'Não Identificada (Dez/26)')
+          .sort((a, b) => b.gastoTotal - a.gastoTotal)
+          .slice(0, n)
+          .map(b => b.base);
+        AppState.fuelUI.perfSelectedBases = top;
+        App.renderCurrentPage();
+      },
       sortFuelPerf(table, col) {
         const fui = AppState.fuelUI;
         const colKey = table === 'base' ? 'perfSortBaseCol' : table === 'modelo' ? 'perfSortModCol' : 'perfSortPlacaCol';
@@ -8139,6 +8506,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.fuelUI.modelo = '';
         AppState.fuelUI.alerta = '';
         AppState.fuelUI.search = '';
+        AppState.fuelUI.perfPeriodMode = 'consolidado';
+        AppState.fuelUI.perfMonth = '';
+        AppState.fuelUI.perfWeek = '';
+        AppState.fuelUI.perfSelectedBases = [];
+        AppState.fuelUI.perfBaseSearch = '';
+        AppState.fuelUI.perfTrendFuel = '';
         AppState.fuelUI.perfStatusFilter = '';
         AppState.fuelUI.perfFuelFilter = '';
         AppState.fuelUI.perfSearch = '';
@@ -8153,32 +8526,44 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
       exportFuelPerformanceCSV(scope = 'base_combustivel') {
         const fd = AppState.fuelData;
+        const fui = AppState.fuelUI;
         if (!fd) return UI.toast('Sem dados de combustível para exportar.', 'error');
+        const slice = FuelImporter.computePerformanceSlice(fd, {
+          periodMode: fui.perfPeriodMode || 'consolidado',
+          monthVal: fui.perfMonth || '',
+          weekVal: fui.perfWeek || '',
+          selectedBases: fui.perfSelectedBases || [],
+          trendFuel: fui.perfTrendFuel || ''
+        });
+        const expBases = slice ? slice.bases : (fd.bases || []);
+        const expMods = slice ? slice.modelos : (fd.modelos || []);
+        const expPlacas = slice ? slice.placas : (fd.placas || []);
         const fmt = (n, d = 2) => (n && !isNaN(n)) ? n.toFixed(d).replace('.', ',') : '';
         let csv = '';
         if (scope === 'modelos') {
           csv = 'Modelo;Veiculos;Abastecimentos;KM_Validos;Litros_Validos;Media_km_L;Custo_km_BRL;Gasto_Total_BRL\n';
-          (fd.modelos || []).forEach(m => {
+          expMods.forEach(m => {
             csv += `"${m.modelo}";${m.veiculos};${m.abastecimentos};${fmt(m.kmValidos,0)};${fmt(m.litrosValidos,2)};${fmt(m.mediaKml,2)};${fmt(m.custoKm,2)};${fmt(m.gastoTotal,2)}\n`;
           });
         } else if (scope === 'placas') {
           csv = 'Placa;Base;Modelo;Abastecimentos;Abast_Validos;Pct_OUT;KM_Validos;Media_Placa_km_L;Media_Modelo_km_L;Desvio_Pct;Economia_Potencial_BRL;Alerta\n';
-          (fd.placas || []).forEach(p => {
+          expPlacas.forEach(p => {
             csv += `"${p.placa}";"${p.base}";"${p.modelo}";${p.abastecimentos};${p.abastValidos};${fmt(p.pctOut*100,1)};${fmt(p.kmValidos,0)};${fmt(p.mediaPlaca,2)};${fmt(p.mediaModelo,2)};${p.desvioModelo!==null?fmt(p.desvioModelo*100,1):''};${fmt(p.economiaPotencial,2)};"${p.alerta}"\n`;
           });
         } else {
           const bcMap = {};
           (fd.baseCombustivel || []).forEach(r => { bcMap[r.base] = r; });
-          csv = 'Base;Diesel_km_L;Gasolina_km_L;Etanol_km_L;GNV_km_L;Media_Geral_km_L;Custo_km_BRL;KM_Validos;Litros_Validos;Gasto_Total_BRL\n';
-          (fd.bases || []).forEach(b => {
-            const bc = bcMap[b.base]?.fuels || {};
+          csv = 'Base;Diesel_km_L;Gasolina_km_L;Etanol_km_L;GNV_km_m3;Media_Geral_km_L;Custo_km_BRL;KM_Validos;Litros_Validos;Gasto_Total_BRL\n';
+          expBases.forEach(b => {
+            const bc = b.fuels || bcMap[b.base]?.fuels || {};
             csv += `"${b.base}";${fmt(bc.Diesel?.mediaKml,2)};${fmt(bc.Gasolina?.mediaKml,2)};${fmt(bc.Etanol?.mediaKml,2)};${fmt(bc.GNV?.mediaKml,2)};${fmt(b.mediaKml,2)};${fmt(b.custoKm,2)};${fmt(b.kmValidos,0)};${fmt(b.litrosValidos,2)};${fmt(b.gastoTotal,2)}\n`;
           });
         }
         const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = `DeLUNA_Performance_Combustivel_${scope}_${Utils.todayISO()}.csv`;
+        const tag = fui.perfPeriodMode === 'semana' ? (fui.perfWeek ? `Sem${fui.perfWeek}` : 'Semanal') : fui.perfPeriodMode === 'mes' ? (fui.perfMonth ? `Mes${fui.perfMonth}` : 'Mensal') : 'Consolidado';
+        link.download = `DeLUNA_Performance_Combustivel_${scope}_${tag}_${Utils.todayISO()}.csv`;
         link.click();
         UI.toast('CSV de Performance exportado!', 'success');
       },
@@ -8197,7 +8582,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const fui = AppState.fuelUI;
         const savedRepo = localStorage.getItem('deluna_fuel_repo_xlsx_path') || 'Relatorio_Gerencial_Combustivel_2026.xlsx';
 
-        if (!fd || ((!fd.placas || fd.placas.length === 0) && (!fd.bases || fd.bases.length === 0))) {
+        if (!fd || ((!fd.placas || fd.placas.length === 0) && (!fd.bases || fd.bases.length === 0) && (!fd.rawCube || fd.rawCube.length === 0))) {
           document.getElementById('mainContent').innerHTML = `
             <div class="max-w-2xl mx-auto mt-8 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
               <div class="w-14 h-14 mx-auto rounded-2xl bg-[#043927]/10 text-[#043927] flex items-center justify-center mb-4">
@@ -8231,42 +8616,21 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const alertas = fd.alertas || [];
         const quedas = fd.quedas || [];
         const baseCombList = fd.baseCombustivel || [];
-        const hasBaseComb = baseCombList.length > 0;
+        const hasCube = !!(fd.rawCube && fd.rawCube.length > 0);
+        const hasBaseComb = baseCombList.length > 0 || hasCube;
         const quedaPlateSet = new Set(quedas.map(q => q.placa));
 
+        // KPIs do cabeçalho geral (100% da frota anual)
         const totalGasto = bases.length > 0 ? bases.reduce((a, b) => a + b.gastoTotal, 0) : placas.reduce((a, p) => a + p.gastoTotal, 0);
         const totalLitros = bases.length > 0 ? bases.reduce((a, b) => a + b.litrosTotais, 0) : placas.reduce((a, p) => a + p.litrosTotais, 0);
         const totalAbast = bases.length > 0 ? bases.reduce((a, b) => a + b.abastecimentos, 0) : placas.reduce((a, p) => a + p.abastecimentos, 0);
         const totalKmVal = bases.reduce((a, b) => a + b.kmValidos, 0);
         const totalLitVal = bases.reduce((a, b) => a + b.litrosValidos, 0);
-        const totalGastoVal = bases.reduce((a, b) => a + (b.gastoValido || 0), 0);
+        const totalGastoVal = bases.reduce((a, b) => a + (b.gastoValido || 0), 0) || baseCombList.reduce((a, b) => a + (b.gastoValido || 0), 0);
         const mediaGeralKml = totalLitVal > 0 ? totalKmVal / totalLitVal : 0;
         const precoMedioL = totalLitros > 0 ? totalGasto / totalLitros : 0;
-        const custoMedioKm = totalKmVal > 0 && totalGastoVal > 0 ? totalGastoVal / totalKmVal : (totalKmVal > 0 ? totalGasto / totalKmVal : 0);
+        const custoMedioKm = totalKmVal > 0 && totalGastoVal > 0 ? totalGastoVal / totalKmVal : 0;
         const economiaTotal = alertas.length > 0 ? alertas.reduce((a, x) => a + x.economiaPotencial, 0) : placas.reduce((a, p) => a + p.economiaPotencial, 0);
-
-        // Consolidação por categoria de combustível (Diesel S10+Comum, Gasolina, Etanol, GNV, Outros)
-        const fuelCatAgg = {};
-        ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'].forEach(cat => {
-          fuelCatAgg[cat] = { cat, abast: 0, kmVal: 0, litVal: 0, litTot: 0, gasto: 0, detalhes: [] };
-        });
-        combustiveis.forEach(c => {
-          const cat = c.categoria || FuelImporter.normalizeFuelCategory(c.tipo);
-          const b = fuelCatAgg[cat] || fuelCatAgg.Outros;
-          b.abast += c.abastecimentos || 0;
-          b.kmVal += c.kmValidos || 0;
-          b.litVal += c.litrosValidos || 0;
-          b.litTot += c.litrosTotais || 0;
-          b.gasto += c.gastoTotal || 0;
-          b.detalhes.push(c);
-        });
-        const fuelSummaryList = ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'].map(cat => {
-          const b = fuelCatAgg[cat];
-          const kml = b.litVal > 0 ? b.kmVal / b.litVal : 0;
-          const pMed = b.litTot > 0 ? b.gasto / b.litTot : 0;
-          const rKm = kml > 0 ? pMed / kml : 0;
-          return { ...b, mediaKml: kml, precoMedio: pMed, custoKmEst: rKm, partCusto: totalGasto > 0 ? (b.gasto / totalGasto) * 100 : 0 };
-        });
 
         const baseOpts = [...new Set(placas.map(p => p.base).filter(Boolean))].sort();
         const modOpts = [...new Set(placas.map(p => p.modelo).filter(Boolean))].sort();
@@ -8281,29 +8645,26 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           return true;
         });
 
-        const bcByBase = {};
-        baseCombList.forEach(r => { bcByBase[r.base] = r; });
-
-        const validBasesForPerf = bases.filter(b => b.kmValidos > 0 && b.litrosValidos > 0);
-        const opBasesMin10k = validBasesForPerf.filter(b => b.base !== '0' && b.kmValidos >= 10000);
-        const bestBase = [...(opBasesMin10k.length ? opBasesMin10k : validBasesForPerf)].sort((a, b) => b.mediaKml - a.mediaKml)[0];
-        const worstBase = [...(opBasesMin10k.length ? opBasesMin10k : validBasesForPerf)].sort((a, b) => a.mediaKml - b.mediaKml)[0];
-
         const sortArrow = (curCol, curAsc, target) => curCol === target ? (curAsc ? ' ▲' : ' ▼') : '';
 
+        // Variáveis para renderização dos gráficos da aba Performance
         let perfBasesSorted = [];
         let perfModsSorted = [];
         let perfPlacasSorted = [];
         let perfChartBases = [];
         let perfChartMods = [];
+        let perfFuelSummary = [];
+        let perfTrendData = null;
+        let perfMediaRefKml = mediaGeralKml;
+        let perfBasesForGroupedChart = [];
 
         let subHTML = '';
         if (fui.subTab === 'gerencial') {
           subHTML = `
             <div class="mb-4 p-3.5 rounded-xl bg-white border border-[#DCE5E2] border-l-4 border-l-[#10B981] flex flex-wrap items-center justify-between gap-3 shadow-xs">
               <div class="text-xs text-slate-700">
-                <strong class="text-[#043927]">Nova Visão de Performance (km/L):</strong>
-                Compare o rendimento por <strong>Modelo de Veículo</strong>, por <strong>Base</strong>, por <strong>Placa</strong> e por <strong>Tipo de Combustível (Diesel, Gasolina, Etanol e GNV)</strong>.
+                <strong class="text-[#043927]">Visão de Performance (km/L):</strong>
+                Analise o rendimento por <strong>Semana</strong>, por <strong>Mês</strong> e por <strong>Bases selecionadas</strong> — separando <strong>Diesel, Gasolina, Etanol e GNV</strong>, além de <strong>Modelo</strong> e <strong>Placa</strong>.
               </div>
               <button onclick="Pages.setFuelUI('subTab', 'performance')" class="px-3.5 py-2 rounded-lg bg-[#043927] hover:bg-[#065F46] text-white text-xs font-bold transition cursor-pointer">
                 Abrir Performance (km/L) →
@@ -8347,22 +8708,101 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           `;
         } else if (fui.subTab === 'performance') {
           const pView = fui.perfView || 'todos';
+          const pMode = fui.perfPeriodMode || 'consolidado';
+          const selBases = Array.isArray(fui.perfSelectedBases) ? fui.perfSelectedBases : [];
+          const selBaseSet = new Set(selBases);
           const qPerf = Utils.normalizeStr(fui.perfSearch || '');
+          const qBaseChip = Utils.normalizeStr(fui.perfBaseSearch || '');
           const show = (section) => pView === 'todos' || pView === section;
 
-          perfBasesSorted = [...bases].filter(b => {
+          const monthOpts = (fd.monthMeta || []).filter(x => x.m >= 1 && x.m <= 11);
+          const weekOpts = fd.weekMeta || [];
+          const allSelectableBases = [...new Set(
+            (hasCube ? (fd.dictBases || []) : bases.map(b => b.base))
+              .filter(b => b && b !== 'Não Identificada (Dez/26)')
+          )].sort();
+
+          // Recalcula o recorte dinâmico (Período: Consolidado / Mês / Semana + Bases selecionadas)
+          const slice = hasCube ? FuelImporter.computePerformanceSlice(fd, {
+            periodMode: pMode,
+            monthVal: fui.perfMonth || '',
+            weekVal: fui.perfWeek || '',
+            selectedBases: selBases,
+            trendFuel: fui.perfTrendFuel || ''
+          }) : null;
+
+          const activeBases = slice ? slice.bases : (selBases.length > 0 ? bases.filter(b => selBaseSet.has(b.base)) : bases);
+          const activeMods = slice ? slice.modelos : modelos;
+          const activePlacas = slice ? slice.placas : (selBases.length > 0 ? placas.filter(p => selBaseSet.has(p.base)) : placas);
+          const activeQuedas = selBases.length > 0 ? quedas.filter(q => selBaseSet.has(q.base)) : quedas;
+
+          // Fallback para fuelSummary caso a planilha não possua a aba 'Combustível'
+          if (slice) {
+            perfFuelSummary = slice.fuelSummaryList;
+            perfTrendData = slice.trendData;
+          } else {
+            const catOrder = ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'];
+            const agg = {};
+            catOrder.forEach(c => { agg[c] = { cat: c, abast: 0, kmVal: 0, litVal: 0, litTot: 0, gasto: 0, detalhes: [] }; });
+            combustiveis.forEach(c => {
+              const cat = c.categoria || FuelImporter.normalizeFuelCategory(c.tipo);
+              const b = agg[cat] || agg.Outros;
+              b.abast += c.abastecimentos || 0; b.kmVal += c.kmValidos || 0;
+              b.litVal += c.litrosValidos || 0; b.litTot += c.litrosTotais || 0;
+              b.gasto += c.gastoTotal || 0; b.detalhes.push(c);
+            });
+            perfFuelSummary = catOrder.map(cat => {
+              const b = agg[cat];
+              const kml = b.litVal > 0 ? b.kmVal / b.litVal : 0;
+              const pMed = b.litTot > 0 ? b.gasto / b.litTot : 0;
+              return { ...b, mediaKml: kml, precoMedio: pMed, custoKmEst: kml > 0 ? pMed / kml : 0, partCusto: totalGasto > 0 ? (b.gasto / totalGasto) * 100 : 0 };
+            });
+          }
+
+          const pTot = slice ? slice.totals : {
+            totalKmVal, totalLitVal, totalGastoVal, mediaGeralKml, custoMedioKm,
+            economiaTotal, placasCriticasCount: alertas.length
+          };
+          const isUnfilteredAll = pMode === 'consolidado' && selBases.length === 0;
+          const kpiCritCount = isUnfilteredAll ? alertas.length : pTot.placasCriticasCount;
+          const kpiEcon = isUnfilteredAll ? economiaTotal : pTot.economiaTotal;
+          perfMediaRefKml = pTot.mediaGeralKml;
+
+          const validBasesSlice = activeBases.filter(b => b.kmValidos > 0 && b.litrosValidos > 0 && b.base !== 'Não Identificada (Dez/26)');
+          const minKmThreshold = pMode === 'semana' ? 500 : (pMode === 'mes' ? 2000 : 10000);
+          const opBasesMin = validBasesSlice.filter(b => b.base !== '0' && b.kmValidos >= minKmThreshold);
+          const bestBase = [...(opBasesMin.length ? opBasesMin : validBasesSlice)].sort((a, b) => b.mediaKml - a.mediaKml)[0];
+          const worstBase = [...(opBasesMin.length ? opBasesMin : validBasesSlice)].sort((a, b) => a.mediaKml - b.mediaKml)[0];
+
+          const bcByBase = {};
+          if (slice) {
+            activeBases.forEach(b => { bcByBase[b.base] = b; });
+          } else {
+            baseCombList.forEach(r => { bcByBase[r.base] = r; });
+          }
+
+          // Ordenação: Bases
+          perfBasesSorted = [...activeBases].filter(b => {
+            if (b.base === 'Não Identificada (Dez/26)' && (pMode === 'semana' || (pMode === 'mes' && fui.perfMonth))) return false;
             if (!qPerf) return true;
             return Utils.normalizeStr(b.base).includes(qPerf);
           }).sort((a, b) => {
             const col = fui.perfSortBaseCol || 'mediaKml';
             const asc = !!fui.perfSortBaseAsc;
             if (col === 'base') return asc ? a.base.localeCompare(b.base) : b.base.localeCompare(a.base);
+            if (col === 'diesel') return asc ? ((a.fuels?.Diesel?.mediaKml || 0) - (b.fuels?.Diesel?.mediaKml || 0)) : ((b.fuels?.Diesel?.mediaKml || 0) - (a.fuels?.Diesel?.mediaKml || 0));
+            if (col === 'gasolina') return asc ? ((a.fuels?.Gasolina?.mediaKml || 0) - (b.fuels?.Gasolina?.mediaKml || 0)) : ((b.fuels?.Gasolina?.mediaKml || 0) - (a.fuels?.Gasolina?.mediaKml || 0));
+            if (col === 'etanol') return asc ? ((a.fuels?.Etanol?.mediaKml || 0) - (b.fuels?.Etanol?.mediaKml || 0)) : ((b.fuels?.Etanol?.mediaKml || 0) - (a.fuels?.Etanol?.mediaKml || 0));
+            if (col === 'gnv') return asc ? ((a.fuels?.GNV?.mediaKml || 0) - (b.fuels?.GNV?.mediaKml || 0)) : ((b.fuels?.GNV?.mediaKml || 0) - (a.fuels?.GNV?.mediaKml || 0));
             const av = a[col] || 0, bv = b[col] || 0;
             return asc ? av - bv : bv - av;
           });
-          perfChartBases = [...validBasesForPerf].filter(b => b.base !== '0').sort((a, b) => b.mediaKml - a.mediaKml);
 
-          perfModsSorted = [...modelos].filter(m => {
+          perfChartBases = [...validBasesSlice].filter(b => b.base !== '0').sort((a, b) => b.mediaKml - a.mediaKml);
+          perfBasesForGroupedChart = [...validBasesSlice].filter(b => b.base !== '0').sort((a, b) => b.gastoTotal - a.gastoTotal).slice(0, 14);
+
+          // Ordenação: Modelos
+          perfModsSorted = [...activeMods].filter(m => {
             if (!qPerf) return true;
             return Utils.normalizeStr(m.modelo).includes(qPerf);
           }).sort((a, b) => {
@@ -8372,10 +8812,18 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             const av = a[col] || 0, bv = b[col] || 0;
             return asc ? av - bv : bv - av;
           });
-          perfChartMods = [...modelos].filter(m => m.mediaKml > 0 && m.kmValidos >= 10000 && m.modelo !== 'Não Identificado')
+          const minKmMod = pMode === 'semana' ? 300 : (pMode === 'mes' ? 1500 : 10000);
+          perfChartMods = [...activeMods].filter(m => m.mediaKml > 0 && m.kmValidos >= minKmMod && m.modelo !== 'Não Identificado')
             .sort((a, b) => b.kmValidos - a.kmValidos).slice(0, 14);
+          if (perfChartMods.length === 0) {
+            perfChartMods = [...activeMods].filter(m => m.mediaKml > 0 && m.modelo !== 'Não Identificado')
+              .sort((a, b) => b.kmValidos - a.kmValidos).slice(0, 14);
+          }
 
-          perfPlacasSorted = placas.filter(p => {
+          // Filtragem & Ordenação: Placas
+          const pBaseOpts = [...new Set(activePlacas.map(p => p.base).filter(Boolean))].sort();
+          const pModOpts = [...new Set(activePlacas.map(p => p.modelo).filter(Boolean))].sort();
+          perfPlacasSorted = activePlacas.filter(p => {
             if (fui.base && p.base !== fui.base) return false;
             if (fui.modelo && p.modelo !== fui.modelo) return false;
             if (qPerf && !Utils.normalizeStr(`${p.placa} ${p.base} ${p.modelo} ${p.alerta}`).includes(qPerf)) return false;
@@ -8402,102 +8850,205 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             Diesel: { text: 'text-[#043927]', soft: 'bg-emerald-50 border-emerald-200' },
             Gasolina: { text: 'text-[#0F4C5C]', soft: 'bg-sky-50 border-sky-200' },
             Etanol: { text: 'text-[#059669]', soft: 'bg-teal-50 border-teal-200' },
-            GNV: { text: 'text-slate-600', soft: 'bg-slate-50 border-slate-200' },
+            GNV: { text: 'text-[#7C3AED]', soft: 'bg-violet-50 border-violet-200' },
             Outros: { text: 'text-[#D97706]', soft: 'bg-amber-50 border-amber-200' }
           };
 
           const renderFuelCell = (bcRow, cat) => {
-            if (!hasBaseComb) {
-              if (cat === 'GNV') return `<span class="text-[10px] text-slate-400">Sem reg.</span>`;
-              return `<span class="text-[10px] text-amber-700/80" title="Disponível quando a planilha do GitHub incluir aba analítica ou Base x Combustível">—</span>`;
-            }
+            if (!hasBaseComb) return `<span class="text-[10px] text-slate-400">—</span>`;
             const f = bcRow?.fuels?.[cat];
             if (!f || !(f.mediaKml > 0)) return `<span class="text-[10px] text-slate-400">—</span>`;
-            const refCat = fuelSummaryList.find(x => x.cat === cat)?.mediaKml || 0;
+            const refCat = perfFuelSummary.find(x => x.cat === cat)?.mediaKml || 0;
             const diff = refCat > 0 ? ((f.mediaKml - refCat) / refCat) * 100 : 0;
             const cls = diff <= -10 ? 'text-[#DC2626]' : diff >= 5 ? 'text-[#059669]' : 'text-[#043927]';
-            return `<div class="font-extrabold ${cls}">${f.mediaKml.toFixed(2)}</div><div class="text-[10px] text-[#6B7280]">${f.kmValidos > 0 ? Utils.formatNumber(f.kmValidos,0)+' km' : ''}</div>`;
+            return `<div class="font-extrabold ${cls}">${f.mediaKml.toFixed(2)}</div><div class="text-[10px] text-[#6B7280]">${f.kmValidos > 0 ? Utils.formatNumber(f.kmValidos, 0) + ' km' : ''}</div>`;
           };
 
+          // Descrição legível do recorte ativo
+          const activePeriodLabel = pMode === 'semana'
+            ? (fui.perfWeek ? (weekOpts.find(x => String(x.w) === String(fui.perfWeek))?.label || `Semana ${fui.perfWeek}`) : 'Todas as Semanas (Visão Semanal)')
+            : pMode === 'mes'
+              ? (fui.perfMonth ? (monthOpts.find(x => String(x.m) === String(fui.perfMonth))?.label || `Mês ${fui.perfMonth}`) : 'Todos os Meses (Visão Mensal)')
+              : 'Consolidado Anual 2026';
+
+          const activeBasesLabel = selBases.length === 0
+            ? 'Todas as Bases'
+            : (selBases.length <= 4 ? selBases.join(', ') : `${selBases.length} bases selecionadas`);
+
+          const visibleBaseChips = allSelectableBases.filter(b => !qBaseChip || Utils.normalizeStr(b).includes(qBaseChip));
+
           subHTML = `
-            <div class="bg-white rounded-xl border border-[#DCE5E2] p-3.5 mb-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap gap-1.5 text-xs">
-                ${[
-                  ['todos', 'Todas as Visões'],
-                  ['base_combustivel', 'Base × Combustível'],
-                  ['modelos', `Por Modelo (${modelos.length})`],
-                  ['bases', `Por Base (${bases.length})`],
-                  ['placas', `Por Placa (${placas.length})`],
-                  ['quedas', `Quedas Out–Nov (${quedas.length})`]
-                ].map(([k, lbl]) => `
-                  <button onclick="Pages.setFuelUI('perfView', '${k}')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pView===k ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] text-slate-700 hover:bg-emerald-50 border border-[#DCE5E2]'}">${lbl}</button>
-                `).join('')}
+            <!-- BARRA DE FILTROS DE PERÍODO (POR SEMANA / POR MÊS) + SELEÇÃO DE BASES -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#DCE5E2]">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-bold text-[#043927] uppercase text-[11px] mr-1">Analisar por Período:</span>
+                  <button onclick="Pages.setFuelPerfPeriodMode('consolidado')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='consolidado' ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Consolidado</button>
+                  <button onclick="Pages.setFuelPerfPeriodMode('mes')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='mes' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Mês</button>
+                  <button onclick="Pages.setFuelPerfPeriodMode('semana')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='semana' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Semana</button>
+
+                  ${pMode === 'mes' ? `
+                    <select onchange="Pages.setFuelUI('perfMonth', this.value)" class="ml-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-[#043927]/40 font-bold text-[#043927]">
+                      <option value="">Todos os Meses (Jan–Nov/26)</option>
+                      ${monthOpts.map(m => `<option value="${m.m}" ${String(fui.perfMonth)===String(m.m)?'selected':''}>${Utils.escapeHTML(m.label)}</option>`).join('')}
+                    </select>
+                  ` : ''}
+
+                  ${pMode === 'semana' ? `
+                    <select onchange="Pages.setFuelUI('perfWeek', this.value)" class="ml-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-[#043927]/40 font-bold text-[#043927]">
+                      <option value="">Todas as Semanas (Sem 01–49)</option>
+                      ${weekOpts.map(w => `<option value="${w.w}" ${String(fui.perfWeek)===String(w.w)?'selected':''}>${Utils.escapeHTML(w.label)}</option>`).join('')}
+                    </select>
+                  ` : ''}
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#043927] font-semibold text-[11px]">
+                    ${Utils.escapeHTML(activePeriodLabel)} • ${Utils.escapeHTML(activeBasesLabel)}
+                  </span>
+                  <button onclick="Pages.resetFuelFilters()" class="px-2.5 py-1.5 rounded-lg bg-white border border-[#DCE5E2] hover:bg-slate-50 text-slate-600 font-semibold cursor-pointer">Limpar Tudo</button>
+                </div>
               </div>
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <input type="text" value="${Utils.escapeHTML(fui.perfSearch || '')}" oninput="Pages.setFuelUI('perfSearch', this.value)" placeholder="Buscar base, modelo ou placa..." class="px-3 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] w-52" />
-                <button onclick="Pages.exportFuelPerformanceCSV('${pView==='modelos'?'modelos':pView==='placas'?'placas':'base_combustivel'}')" class="px-3 py-1.5 rounded-lg bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Exportar CSV</button>
+
+              <!-- Seletor Múltiplo de Bases -->
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-bold text-[#043927] uppercase text-[11px]">Selecionar Bases:</span>
+                    <span class="text-[11px] text-[#6B7280]">${selBases.length === 0 ? `Todas ativas (${allSelectableBases.length})` : `${selBases.length} de ${allSelectableBases.length} selecionada(s)`}</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <input type="text" value="${Utils.escapeHTML(fui.perfBaseSearch || '')}" oninput="Pages.setFuelUI('perfBaseSearch', this.value)" placeholder="Filtrar base..." class="px-2.5 py-1 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] w-36 text-xs" />
+                    <button onclick="Pages.selectTopFuelPerfBases(5)" class="px-2.5 py-1 rounded-lg bg-[#F4F7F6] hover:bg-emerald-50 border border-[#DCE5E2] font-semibold text-[#043927] cursor-pointer">Top 5 Gasto</button>
+                    <button onclick="Pages.clearFuelPerfBases()" class="px-2.5 py-1 rounded-lg ${selBases.length===0 ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] hover:bg-emerald-50 text-[#043927] border border-[#DCE5E2]'} font-semibold cursor-pointer">Todas as Bases</button>
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto py-0.5">
+                  ${visibleBaseChips.map(b => {
+                    const active = selBaseSet.has(b);
+                    return `<button onclick="Pages.toggleFuelPerfBase('${Utils.escapeHTML(b)}')" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${active ? 'bg-[#043927] text-white border-[#043927] shadow-xs' : 'bg-[#F4F7F6] text-slate-700 border-[#DCE5E2] hover:border-[#043927] hover:bg-emerald-50'}">${active ? '✓ ' : ''}${Utils.escapeHTML(b)}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Sub-navegação interna de foco + Busca + CSV -->
+              <div class="pt-3 border-t border-[#DCE5E2] flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex flex-wrap gap-1.5 text-xs">
+                  ${[
+                    ['todos', 'Todas as Visões'],
+                    ['base_combustivel', 'Base × Combustível'],
+                    ['evolucao_bases', `Evolução ${pMode==='semana'?'Semanal':'Mensal'}`],
+                    ['bases', `Por Base (${activeBases.length})`],
+                    ['modelos', `Por Modelo (${activeMods.length})`],
+                    ['placas', `Por Placa (${activePlacas.length})`],
+                    ['quedas', `Quedas Out–Nov (${activeQuedas.length})`]
+                  ].map(([k, lbl]) => `
+                    <button onclick="Pages.setFuelUI('perfView', '${k}')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pView===k ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] text-slate-700 hover:bg-emerald-50 border border-[#DCE5E2]'}">${lbl}</button>
+                  `).join('')}
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <input type="text" value="${Utils.escapeHTML(fui.perfSearch || '')}" oninput="Pages.setFuelUI('perfSearch', this.value)" placeholder="Buscar base, modelo ou placa..." class="px-3 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] w-48" />
+                  <button onclick="Pages.exportFuelPerformanceCSV('${pView==='modelos'?'modelos':pView==='placas'?'placas':'base_combustivel'}')" class="px-3 py-1.5 rounded-lg bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Exportar CSV</button>
+                </div>
               </div>
             </div>
 
+            ${!hasCube ? `
+              <div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">
+                <strong>Atenção:</strong> A planilha carregada ainda não contém a aba analítica <code>Combustível</code> (linha a linha). Importe ou sincronize a nova planilha com a aba <code>Combustível</code> para liberar os filtros dinâmicos por Semana, Mês, Bases e o detalhamento Diesel/Gasolina/Etanol/GNV.
+              </div>
+            ` : ''}
+
+            <!-- KPIs de Performance (Recalculados pelo Período e Bases Selecionadas) -->
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5 text-xs">
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] shadow-xs">
-                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Média Frota (s/ OUT)</div>
-                <div class="text-xl font-extrabold text-[#043927] mt-1">${mediaGeralKml > 0 ? mediaGeralKml.toFixed(2) + ' km/L' : '—'}</div>
-                <div class="text-[10px] text-[#6B7280] mt-0.5">${Utils.formatNumber(totalLitVal, 0)} L válidos</div>
+                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Média Recorte (s/ OUT)</div>
+                <div class="text-xl font-extrabold text-[#043927] mt-1">${pTot.mediaGeralKml > 0 ? pTot.mediaGeralKml.toFixed(2) + ' km/L' : '—'}</div>
+                <div class="text-[10px] text-[#6B7280] mt-0.5">${Utils.formatNumber(pTot.totalLitVal, 0)} L válidos</div>
               </div>
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] shadow-xs">
                 <div class="text-[10px] font-bold uppercase text-[#6B7280]">Custo/km (s/ OUT)</div>
-                <div class="text-xl font-extrabold text-[#0F4C5C] mt-1">${custoMedioKm > 0 ? Utils.formatCurrency(custoMedioKm) : '—'}</div>
-                <div class="text-[10px] text-[#6B7280] mt-0.5">${Utils.formatNumber(totalKmVal, 0)} km válidos</div>
+                <div class="text-xl font-extrabold text-[#0F4C5C] mt-1">${pTot.custoMedioKm > 0 ? Utils.formatCurrency(pTot.custoMedioKm) : '—'}</div>
+                <div class="text-[10px] text-[#6B7280] mt-0.5">${Utils.formatNumber(pTot.totalKmVal, 0)} km válidos</div>
               </div>
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] shadow-xs">
-                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Melhor Base (≥10k km)</div>
-                <div class="text-lg font-extrabold text-[#059669] mt-1">${bestBase ? bestBase.base : '—'}</div>
+                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Melhor Base</div>
+                <div class="text-lg font-extrabold text-[#059669] mt-1 truncate" title="${bestBase ? Utils.escapeHTML(bestBase.base) : ''}">${bestBase ? Utils.escapeHTML(bestBase.base) : '—'}</div>
                 <div class="text-[10px] font-semibold text-[#059669]">${bestBase ? bestBase.mediaKml.toFixed(2) + ' km/L' : '—'}</div>
               </div>
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] shadow-xs">
-                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Pior Base (≥10k km)</div>
-                <div class="text-lg font-extrabold text-[#DC2626] mt-1">${worstBase ? worstBase.base : '—'}</div>
+                <div class="text-[10px] font-bold uppercase text-[#6B7280]">Pior Base</div>
+                <div class="text-lg font-extrabold text-[#DC2626] mt-1 truncate" title="${worstBase ? Utils.escapeHTML(worstBase.base) : ''}">${worstBase ? Utils.escapeHTML(worstBase.base) : '—'}</div>
                 <div class="text-[10px] font-semibold text-[#DC2626]">${worstBase ? worstBase.mediaKml.toFixed(2) + ' km/L' : '—'}</div>
               </div>
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] shadow-xs">
                 <div class="text-[10px] font-bold uppercase text-[#6B7280]">&gt;10% Abaixo do Modelo</div>
-                <div class="text-xl font-extrabold text-[#D97706] mt-1">${alertas.length} placas</div>
-                <div class="text-[10px] text-[#059669] font-semibold">Econ: ${Utils.formatCurrency(economiaTotal)}</div>
+                <div class="text-xl font-extrabold text-[#D97706] mt-1">${kpiCritCount} placas</div>
+                <div class="text-[10px] text-[#059669] font-semibold">Econ: ${Utils.formatCurrency(kpiEcon)}</div>
               </div>
               <div class="bg-white p-3.5 rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] shadow-xs">
                 <div class="text-[10px] font-bold uppercase text-[#6B7280]">Quedas Out–Nov (≥15%)</div>
-                <div class="text-xl font-extrabold text-[#DC2626] mt-1">${quedas.length} placas</div>
+                <div class="text-xl font-extrabold text-[#DC2626] mt-1">${activeQuedas.length} placas</div>
                 <div class="text-[10px] text-[#6B7280] mt-0.5">Vs. média Jan–Set</div>
               </div>
             </div>
 
+            <!-- EVOLUÇÃO TEMPORAL DAS BASES (POR SEMANA OU POR MÊS) -->
+            ${show('evolucao_bases') && perfTrendData && perfTrendData.labels.length > 0 ? `
+              <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-5 shadow-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">
+                      Evolução de Desempenho das Bases — ${pMode==='semana' ? 'Por Semana (Sem 01–49)' : 'Por Mês (Jan–Nov/26)'}
+                    </h2>
+                    <p class="text-[11px] text-[#6B7280]">
+                      ${selBases.length > 0 ? `Comparativo das bases selecionadas (${selBases.slice(0,8).join(', ')}) vs. Média do Recorte` : 'Top 6 bases em km rodado vs. Média da Frota • Selecione bases acima para comparar unidades específicas'}
+                    </p>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <select onchange="Pages.setFuelUI('perfTrendFuel', this.value)" class="px-2.5 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[#043927]">
+                      <option value="">Combustível: Todos</option>
+                      <option value="Diesel" ${fui.perfTrendFuel==='Diesel'?'selected':''}>Somente Diesel</option>
+                      <option value="Gasolina" ${fui.perfTrendFuel==='Gasolina'?'selected':''}>Somente Gasolina</option>
+                      <option value="Etanol" ${fui.perfTrendFuel==='Etanol'?'selected':''}>Somente Etanol</option>
+                      <option value="GNV" ${fui.perfTrendFuel==='GNV'?'selected':''}>Somente GNV</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="chart-box"><canvas id="fuelPerfTrendChart"></canvas></div>
+              </div>
+            ` : ''}
+
+            <!-- 1. PERFORMANCE CONSOLIDADA POR TIPO DE COMBUSTÍVEL + MATRIZ BASE × COMBUSTÍVEL -->
             ${show('base_combustivel') ? `
               <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-5 shadow-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div>
-                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">1. Performance Consolidada por Tipo de Combustível (Frota — s/ OUT)</h2>
-                    <p class="text-[11px] text-[#6B7280]">Rendimento (km/L), preço médio (R$/L) e custo estimado por km para Diesel, Gasolina, Etanol, GNV e Outros</p>
+                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">1. Performance por Tipo de Combustível (${Utils.escapeHTML(activePeriodLabel)})</h2>
+                    <p class="text-[11px] text-[#6B7280]">Rendimento exato s/ OUT (km/L ou km/m³ no GNV), preço médio e custo real por km</p>
                   </div>
                 </div>
 
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-6 items-center">
                   <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                    ${fuelSummaryList.map(fc => {
+                    ${perfFuelSummary.map(fc => {
                       const st = fuelBadgeColors[fc.cat] || fuelBadgeColors.Outros;
-                      const isEmpty = fc.gasto <= 0 && fc.abast <= 0;
-                      const subInfo = fc.cat === 'Diesel' && fc.detalhes.length > 1
-                        ? fc.detalhes.map(d => `${d.tipo.replace('Diesel ', '')}: ${d.mediaKml.toFixed(2)} km/L`).join(' • ')
-                        : (isEmpty ? 'Sem registros na planilha' : `${Utils.formatNumber(fc.kmVal, 0)} km válidos`);
+                      const isGnv = fc.cat === 'GNV';
+                      const unit = isGnv ? 'km/m³' : 'km/L';
+                      const pUnit = isGnv ? '/m³' : '/L';
+                      const isEmpty = !(fc.mediaKml > 0) && !(fc.gasto > 0);
+                      const subInfo = isEmpty
+                        ? 'Sem registros no recorte'
+                        : `${Utils.formatNumber(fc.kmVal, 0)} km • ${Utils.formatNumber(fc.litVal, 0)} ${isGnv ? 'm³' : 'L'}`;
                       return `
                         <div class="p-3.5 rounded-xl border ${st.soft} flex flex-col justify-between">
                           <div class="flex items-center justify-between gap-1">
                             <span class="font-extrabold ${st.text}">${fc.cat}</span>
                             <span class="text-[10px] font-semibold text-[#6B7280]">${isEmpty ? '0%' : fc.partCusto.toFixed(1).replace('.', ',') + '%'}</span>
                           </div>
-                          <div class="text-2xl font-extrabold ${isEmpty ? 'text-slate-400' : st.text} mt-1.5">${fc.mediaKml > 0 ? fc.mediaKml.toFixed(2) + ' <span class="text-xs font-semibold">km/L</span>' : 'Sem dados'}</div>
+                          <div class="text-2xl font-extrabold ${isEmpty ? 'text-slate-400' : st.text} mt-1.5">${fc.mediaKml > 0 ? fc.mediaKml.toFixed(2) + ' <span class="text-xs font-semibold">' + unit + '</span>' : 'Sem dados'}</div>
                           <div class="text-[10px] text-slate-600 mt-1 space-y-0.5">
-                            <div>${isEmpty ? 'Nenhuma transação' : `Preço: <strong>${Utils.formatCurrency(fc.precoMedio)}/L</strong> • ${Utils.formatCurrency(fc.custoKmEst)}/km`}</div>
+                            <div>${isEmpty ? 'Nenhuma transação' : `Preço: <strong>${Utils.formatCurrency(fc.precoMedio)}${pUnit}</strong> • ${Utils.formatCurrency(fc.custoKmEst)}/km`}</div>
                             <div class="text-[#6B7280]">${subInfo}</div>
                           </div>
                         </div>
@@ -8513,16 +9064,16 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 <div class="border border-[#DCE5E2] rounded-xl overflow-hidden">
                   <div class="px-4 py-3 bg-[#F4F7F6] border-b border-[#DCE5E2] flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 class="text-sm font-bold text-[#043927]">Performance por Base × Combustível (km/L — Diesel, Gasolina, Etanol, GNV)</h3>
+                      <h3 class="text-sm font-bold text-[#043927]">Performance por Base × Combustível (Diesel, Gasolina, Etanol, GNV)</h3>
                       <p class="text-[11px] text-[#6B7280]">
-                        ${hasBaseComb
-                          ? `Dados carregados da aba "${Utils.escapeHTML(fd.baseCombSourceSheet)}" (${fd.baseCombSourceMode === 'transacional' ? 'agregados linha a linha sem OUT' : 'matriz pré-consolidada'}).`
-                          : 'Aguardando aba analítica (Base × Combustível) na planilha do repositório para detalhar as 4 colunas individuais.'}
+                        ${hasCube
+                          ? `Dados em tempo real da aba "${Utils.escapeHTML(fd.baseCombSourceSheet || 'Combustível')}" (expurgando registros OUT) • Clique nos títulos para ordenar`
+                          : 'Aguardando aba analítica "Combustível" na planilha.'}
                       </p>
                     </div>
                     ${hasBaseComb ? `
                       <select onchange="Pages.setFuelUI('perfFuelFilter', this.value)" class="px-2.5 py-1.5 rounded-lg bg-white border border-[#DCE5E2] text-xs font-semibold text-[#043927]">
-                        <option value="">Gráfico: Todos os Combustíveis</option>
+                        <option value="">Gráfico: Diesel, Gasolina, Etanol e GNV</option>
                         <option value="Diesel" ${fui.perfFuelFilter==='Diesel'?'selected':''}>Somente Diesel</option>
                         <option value="Gasolina" ${fui.perfFuelFilter==='Gasolina'?'selected':''}>Somente Gasolina</option>
                         <option value="Etanol" ${fui.perfFuelFilter==='Etanol'?'selected':''}>Somente Etanol</option>
@@ -8531,32 +9082,23 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                     ` : ''}
                   </div>
 
-                  ${!hasBaseComb ? `
-                    <div class="px-4 py-3 bg-amber-50/90 border-b border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
-                      <i data-lucide="info" class="w-4 h-4 text-[#D97706] shrink-0 mt-0.5"></i>
-                      <div>
-                        <strong>Por que as colunas Diesel, Gasolina, Etanol e GNV por base aparecem sem valor individual?</strong>
-                        O arquivo atual (<code>${Utils.escapeHTML(fd.fileName || 'Relatorio_Gerencial_Combustivel_2026.xlsx')}</code>) traz apenas totais consolidados — sem a aba de abastecimentos linha a linha e sem o cruzamento <em>Base × Combustível</em>. Além disso, não há registros de <strong>GNV</strong> nesta base.
-                        Para ativar o preenchimento automático dessas 4 colunas e do gráfico agrupado no próximo upload do GitHub, inclua uma das abas: <strong>(a)</strong> aba transacional <code>Abastecimentos</code> (colunas <em>Base, Combustível, Litros, KM Rodado, Valor, OUT</em>) ou <strong>(b)</strong> aba <code>Base x Combustível</code> (colunas <em>Base, Combustível, KM Válidos, Litros Válidos</em> — ou colunas <em>Diesel, Gasolina, Etanol, GNV</em>).
-                      </div>
-                    </div>
-                  ` : `
+                  ${hasBaseComb ? `
                     <div class="p-4 border-b border-[#DCE5E2] bg-[#F4F7F6]/40">
                       <div class="chart-box"><canvas id="fuelPerfBaseCombChart"></canvas></div>
                     </div>
-                  `}
+                  ` : ''}
 
-                  <div class="overflow-x-auto max-h-[420px]">
+                  <div class="overflow-x-auto max-h-[440px]">
                     <table class="w-full text-xs text-left">
                       <thead class="bg-[#043927] text-white sticky top-0">
                         <tr>
                           <th onclick="Pages.sortFuelPerf('base', 'base')" class="px-3 py-2.5 cursor-pointer">Base${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'base')}</th>
-                          <th class="px-3 py-2.5 text-center">Diesel (km/L)</th>
-                          <th class="px-3 py-2.5 text-center">Gasolina (km/L)</th>
-                          <th class="px-3 py-2.5 text-center">Etanol (km/L)</th>
-                          <th class="px-3 py-2.5 text-center">GNV (km/L)</th>
+                          <th onclick="Pages.sortFuelPerf('base', 'diesel')" class="px-3 py-2.5 text-center cursor-pointer">Diesel (km/L)${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'diesel')}</th>
+                          <th onclick="Pages.sortFuelPerf('base', 'gasolina')" class="px-3 py-2.5 text-center cursor-pointer">Gasolina (km/L)${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'gasolina')}</th>
+                          <th onclick="Pages.sortFuelPerf('base', 'etanol')" class="px-3 py-2.5 text-center cursor-pointer">Etanol (km/L)${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'etanol')}</th>
+                          <th onclick="Pages.sortFuelPerf('base', 'gnv')" class="px-3 py-2.5 text-center cursor-pointer">GNV (km/m³)${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'gnv')}</th>
                           <th onclick="Pages.sortFuelPerf('base', 'mediaKml')" class="px-3 py-2.5 text-right cursor-pointer">Média Geral${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'mediaKml')}</th>
-                          <th class="px-3 py-2.5 text-right">vs. Frota</th>
+                          <th class="px-3 py-2.5 text-right">vs. Recorte</th>
                           <th onclick="Pages.sortFuelPerf('base', 'custoKm')" class="px-3 py-2.5 text-right cursor-pointer">Custo/km${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'custoKm')}</th>
                           <th onclick="Pages.sortFuelPerf('base', 'kmValidos')" class="px-3 py-2.5 text-right cursor-pointer">KM Válidos${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'kmValidos')}</th>
                           <th onclick="Pages.sortFuelPerf('base', 'litrosValidos')" class="px-3 py-2.5 text-right cursor-pointer">Litros Válidos${sortArrow(fui.perfSortBaseCol, fui.perfSortBaseAsc, 'litrosValidos')}</th>
@@ -8564,8 +9106,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                       </thead>
                       <tbody class="divide-y divide-[#DCE5E2]">
                         ${perfBasesSorted.map(b => {
-                          const bcRow = bcByBase[b.base];
-                          const diffFrota = b.mediaKml > 0 && mediaGeralKml > 0 ? ((b.mediaKml - mediaGeralKml) / mediaGeralKml) * 100 : null;
+                          const bcRow = bcByBase[b.base] || b;
+                          const diffFrota = b.mediaKml > 0 && perfMediaRefKml > 0 ? ((b.mediaKml - perfMediaRefKml) / perfMediaRefKml) * 100 : null;
                           const dCls = diffFrota === null ? 'text-[#6B7280]' : diffFrota <= -10 ? 'text-[#DC2626] font-bold' : diffFrota >= 5 ? 'text-[#059669] font-bold' : 'text-slate-700';
                           return `
                             <tr onclick="Pages.jumpFuelPerfToPlaca('base', '${Utils.escapeHTML(b.base)}')" class="hover:bg-[#F4F7F6] cursor-pointer">
@@ -8581,7 +9123,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                               <td class="px-3 py-2.5 text-right text-[#6B7280]">${b.litrosValidos > 0 ? Utils.formatNumber(b.litrosValidos, 0) + ' L' : '—'}</td>
                             </tr>
                           `;
-                        }).join('')}
+                        }).join('') || `<tr><td colspan="10" class="p-6 text-center text-[#6B7280]">Nenhuma base encontrada para o filtro selecionado.</td></tr>`}
                       </tbody>
                     </table>
                   </div>
@@ -8589,13 +9131,14 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
             ` : ''}
 
+            <!-- 2. RANKING DE PERFORMANCE POR BASE -->
             ${show('bases') ? `
               <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-5 shadow-xs">
                 <div class="mb-3">
-                  <h2 class="text-sm sm:text-base font-bold text-[#043927]">2. Ranking de Performance por Base (km/L s/ OUT vs. Média da Frota)</h2>
+                  <h2 class="text-sm sm:text-base font-bold text-[#043927]">2. Ranking de Performance por Base (${Utils.escapeHTML(activePeriodLabel)})</h2>
                   <p class="text-[11px] text-[#6B7280]">Clique em uma barra para filtrar automaticamente as placas daquela base (exclui bases sem KM válido ou código '0')</p>
                 </div>
-                <div class="chart-box mb-5"><canvas id="fuelPerfBaseChart"></canvas></div>
+                <div class="chart-box mb-4"><canvas id="fuelPerfBaseChart"></canvas></div>
                 ${pView === 'bases' ? `
                   <div class="overflow-x-auto max-h-[420px] border border-[#DCE5E2] rounded-xl">
                     <table class="w-full text-xs text-left">
@@ -8629,17 +9172,18 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
             ` : ''}
 
+            <!-- 3. PERFORMANCE POR MODELO DE VEÍCULO -->
             ${show('modelos') ? `
               <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-5 shadow-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div>
-                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">3. Performance por Modelo de Veículo (${perfModsSorted.length} modelos — s/ OUT)</h2>
+                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">3. Performance por Modelo de Veículo (${perfModsSorted.length} modelos — ${Utils.escapeHTML(activePeriodLabel)})</h2>
                     <p class="text-[11px] text-[#6B7280]">Média km/L e Custo/km reais (expurgando registros OUT) • Clique em um modelo para ver suas placas</p>
                   </div>
                 </div>
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   <div class="lg:col-span-5 bg-[#F4F7F6]/60 rounded-xl border border-[#DCE5E2] p-3">
-                    <h3 class="text-xs font-bold text-[#043927] text-center mb-2">km/L dos Top 14 Modelos (≥10k km válidos)</h3>
+                    <h3 class="text-xs font-bold text-[#043927] text-center mb-2">km/L dos Top 14 Modelos no Recorte</h3>
                     <div class="chart-box" style="height:340px"><canvas id="fuelPerfModeloChart"></canvas></div>
                   </div>
                   <div class="lg:col-span-7 overflow-x-auto max-h-[395px] border border-[#DCE5E2] rounded-xl">
@@ -8666,7 +9210,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                             <td class="px-3 py-2 text-right">${m.custoKm > 0 ? Utils.formatCurrency(m.custoKm) : '—'}</td>
                             <td class="px-3 py-2 text-right text-[#6B7280]">${Utils.formatCurrency(m.gastoTotal)}</td>
                           </tr>
-                        `).join('')}
+                        `).join('') || `<tr><td colspan="7" class="p-6 text-center text-[#6B7280]">Sem modelos no recorte.</td></tr>`}
                       </tbody>
                     </table>
                   </div>
@@ -8674,24 +9218,25 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
             ` : ''}
 
+            <!-- 4. PERFORMANCE INDIVIDUAL POR PLACA -->
             ${show('placas') ? `
               <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mb-5 shadow-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div>
-                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">4. Performance Individual por Placa (${perfPlacasSorted.length} de ${placas.length})</h2>
-                    <p class="text-[11px] text-[#6B7280]">Comparativo do km/L da placa versus a média do próprio modelo • Clique na placa para abrir a Ficha 360°</p>
+                    <h2 class="text-sm sm:text-base font-bold text-[#043927]">4. Performance Individual por Placa (${perfPlacasSorted.length} de ${activePlacas.length})</h2>
+                    <p class="text-[11px] text-[#6B7280]">Comparativo do km/L da placa versus a média do próprio modelo no recorte • Clique na placa para abrir a Ficha 360°</p>
                   </div>
-                  <button onclick="Pages.resetFuelFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+                  <button onclick="Pages.setFuelUI('base', ''); Pages.setFuelUI('modelo', ''); Pages.setFuelUI('perfStatusFilter', '');" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros da Tabela</button>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 mb-3 text-xs">
                   <select onchange="Pages.setFuelUI('base', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
-                    <option value="">Todas as Bases</option>
-                    ${baseOpts.map(b => `<option value="${Utils.escapeHTML(b)}" ${fui.base===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                    <option value="">Base (todas do recorte)</option>
+                    ${pBaseOpts.map(b => `<option value="${Utils.escapeHTML(b)}" ${fui.base===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}
                   </select>
                   <select onchange="Pages.setFuelUI('modelo', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
                     <option value="">Todos os Modelos</option>
-                    ${modOpts.map(m => `<option value="${Utils.escapeHTML(m)}" ${fui.modelo===m?'selected':''}>${Utils.escapeHTML(m)}</option>`).join('')}
+                    ${pModOpts.map(m => `<option value="${Utils.escapeHTML(m)}" ${fui.modelo===m?'selected':''}>${Utils.escapeHTML(m)}</option>`).join('')}
                   </select>
                   <select onchange="Pages.setFuelUI('perfStatusFilter', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[#043927]">
                     <option value="">Todas as Situações</option>
@@ -8738,7 +9283,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                             <td class="px-3 py-2 text-right text-[#6B7280]">${p.mediaModelo > 0 ? p.mediaModelo.toFixed(2) : '—'}</td>
                             <td class="px-3 py-2 text-right ${dCls}">${dPct !== null ? (dPct > 0 ? '+' : '') + dPct.toFixed(1) + '%' : '—'}</td>
                             <td class="px-3 py-2 text-right font-bold text-[#059669]">${p.economiaPotencial > 0 ? Utils.formatCurrency(p.economiaPotencial) : '—'}</td>
-                            <td class="px-3 py-2 whitespace-nowrap">${p.alerta ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold ${p.alerta.includes('>10%')?'bg-red-50 text-[#DC2626] border border-red-200':'bg-amber-50 text-[#D97706] border border-amber-200'}">${Utils.escapeHTML(p.alerta)}</span>` : '—'}</td>
+                            <td class="px-3 py-2 whitespace-nowrap">${p.alerta && p.alerta !== 'Normal' ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold ${p.alerta.includes('>10%')?'bg-red-50 text-[#DC2626] border border-red-200':'bg-amber-50 text-[#D97706] border border-amber-200'}">${Utils.escapeHTML(p.alerta)}</span>` : '<span class="text-[#6B7280]">Normal</span>'}</td>
                           </tr>
                         `;
                       }).join('') || `<tr><td colspan="10" class="p-6 text-center text-[#6B7280]">Nenhuma placa encontrada para os filtros selecionados.</td></tr>`}
@@ -8748,10 +9293,11 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
             ` : ''}
 
-            ${show('quedas') && quedas.length > 0 ? `
+            <!-- 5. QUEDAS ABRUPTAS DE RENDIMENTO (OUT-NOV VS JAN-SET) -->
+            ${show('quedas') && activeQuedas.length > 0 ? `
               <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
                 <div class="px-4 py-3 bg-red-50/70 border-b border-red-200 flex flex-wrap items-center justify-between gap-2">
-                  <h2 class="text-sm font-bold text-[#DC2626]">5. Quedas Abruptas de Rendimento (Out–Nov vs. Jan–Set ≥15% — ${quedas.length} placas)</h2>
+                  <h2 class="text-sm font-bold text-[#DC2626]">5. Quedas Abruptas de Rendimento (Out–Nov vs. Jan–Set ≥15% — ${activeQuedas.length} placas)</h2>
                   <span class="text-[11px] text-red-900">Priorizar revisão mecânica e auditoria de cartão</span>
                 </div>
                 <div class="overflow-x-auto max-h-[380px]">
@@ -8765,7 +9311,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-[#DCE5E2]">
-                      ${quedas.filter(q => !qPerf || Utils.normalizeStr(`${q.placa} ${q.base} ${q.modelo}`).includes(qPerf)).map(q => `
+                      ${activeQuedas.filter(q => !qPerf || Utils.normalizeStr(`${q.placa} ${q.base} ${q.modelo}`).includes(qPerf)).map(q => `
                         <tr onclick="UI.openVehiclePage('${q.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
                           <td class="px-3 py-2 text-[#6B7280]">${Utils.escapeHTML(q.rank)}</td>
                           <td class="px-3 py-2 font-bold text-[#DC2626]">${Utils.escapeHTML(q.placa)}</td>
@@ -9072,7 +9618,64 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           });
         } else if (fui.subTab === 'performance') {
-          const validFuelBars = fuelSummaryList.filter(x => x.mediaKml > 0);
+          // Gráfico de Evolução Semanal / Mensal das Bases
+          if (perfTrendData && perfTrendData.labels.length > 0) {
+            const palette = ['#043927', '#0F4C5C', '#10B981', '#D97706', '#7C3AED', '#DC2626', '#2563EB', '#0891B2'];
+            const ds = perfTrendData.baseSeries.map((s, idx) => ({
+              label: s.base,
+              data: s.data,
+              borderColor: palette[idx % palette.length],
+              backgroundColor: palette[idx % palette.length],
+              borderWidth: 2,
+              pointRadius: perfTrendData.mode === 'semana' ? 2.5 : 4,
+              spanGaps: true,
+              tension: 0.25
+            }));
+            ds.push({
+              label: 'Média do Recorte',
+              data: perfTrendData.fleetSeries,
+              borderColor: '#1E293B',
+              borderDash: [6, 4],
+              borderWidth: 2,
+              pointRadius: 0,
+              spanGaps: true
+            });
+            ChartManager.render('fuelPerfTrendChart', {
+              type: 'line',
+              data: { labels: perfTrendData.labels, datasets: ds },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                  tooltip: {
+                    callbacks: {
+                      label: ctx => ctx.raw !== null ? ` ${ctx.dataset.label}: ${Number(ctx.raw).toFixed(2)} km/L` : null
+                    }
+                  }
+                },
+                scales: { y: { beginAtZero: false, ticks: { callback: v => v + ' km/L' } } },
+                onClick: (_, els) => {
+                  if (els.length > 0) {
+                    const keyVal = perfTrendData.keys[els[0].index];
+                    if (keyVal) {
+                      if (perfTrendData.mode === 'semana') {
+                        AppState.fuelUI.perfPeriodMode = 'semana';
+                        AppState.fuelUI.perfWeek = String(keyVal);
+                      } else {
+                        AppState.fuelUI.perfPeriodMode = 'mes';
+                        AppState.fuelUI.perfMonth = String(keyVal);
+                      }
+                      App.renderCurrentPage();
+                    }
+                  }
+                }
+              }
+            });
+          }
+
+          // Gráfico: km/L por tipo de combustível
+          const validFuelBars = perfFuelSummary.filter(x => x.mediaKml > 0);
           ChartManager.render('fuelPerfTipoKmlChart', {
             type: 'bar',
             data: {
@@ -9080,7 +9683,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               datasets: [{
                 label: 'km/L (s/ OUT)',
                 data: validFuelBars.map(x => Number(x.mediaKml.toFixed(2))),
-                backgroundColor: validFuelBars.map(x => x.cat==='Diesel'?'#043927':x.cat==='Gasolina'?'#0F4C5C':x.cat==='Etanol'?'#10B981':'#D97706'),
+                backgroundColor: validFuelBars.map(x => x.cat==='Diesel'?'#043927':x.cat==='Gasolina'?'#0F4C5C':x.cat==='Etanol'?'#10B981':x.cat==='GNV'?'#7C3AED':'#D97706'),
                 borderRadius: 5
               }]
             },
@@ -9094,7 +9697,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                   callbacks: {
                     label: ctx => {
                       const f = validFuelBars[ctx.dataIndex];
-                      return ` ${ctx.raw.toFixed(2)} km/L • ${Utils.formatCurrency(f.precoMedio)}/L • ~${Utils.formatCurrency(f.custoKmEst)}/km`;
+                      const u = f.cat === 'GNV' ? 'km/m³' : 'km/L';
+                      const pu = f.cat === 'GNV' ? '/m³' : '/L';
+                      return ` ${ctx.raw.toFixed(2)} ${u} • ${Utils.formatCurrency(f.precoMedio)}${pu} • ${Utils.formatCurrency(f.custoKmEst)}/km`;
                     }
                   }
                 }
@@ -9103,17 +9708,17 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           });
 
-          if (hasBaseComb) {
-            const topBC = baseCombList.slice(0, 12);
+          // Gráfico agrupado Base x Combustível (Diesel, Gasolina, Etanol, GNV)
+          if (hasBaseComb && perfBasesForGroupedChart.length > 0) {
             const activeCats = fui.perfFuelFilter ? [fui.perfFuelFilter] : ['Diesel', 'Gasolina', 'Etanol', 'GNV'];
-            const catColorMap = { Diesel: '#043927', Gasolina: '#0F4C5C', Etanol: '#10B981', GNV: '#D97706' };
+            const catColorMap = { Diesel: '#043927', Gasolina: '#0F4C5C', Etanol: '#10B981', GNV: '#7C3AED' };
             ChartManager.render('fuelPerfBaseCombChart', {
               type: 'bar',
               data: {
-                labels: topBC.map(r => r.base),
+                labels: perfBasesForGroupedChart.map(r => r.base),
                 datasets: activeCats.map(cat => ({
-                  label: cat,
-                  data: topBC.map(r => r.fuels?.[cat]?.mediaKml ? Number(r.fuels[cat].mediaKml.toFixed(2)) : null),
+                  label: cat === 'GNV' ? 'GNV (km/m³)' : `${cat} (km/L)`,
+                  data: perfBasesForGroupedChart.map(r => r.fuels?.[cat]?.mediaKml ? Number(r.fuels[cat].mediaKml.toFixed(2)) : null),
                   backgroundColor: catColorMap[cat] || '#64748B',
                   borderRadius: 3
                 }))
@@ -9123,7 +9728,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 scales: { y: { beginAtZero: true, ticks: { callback: v => v + ' km/L' } } },
                 onClick: (_, els) => {
                   if (els.length > 0) {
-                    const bName = topBC[els[0].index]?.base;
+                    const bName = perfBasesForGroupedChart[els[0].index]?.base;
                     if (bName) Pages.jumpFuelPerfToPlaca('base', bName);
                   }
                 }
@@ -9131,6 +9736,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             });
           }
 
+          // Gráfico: Ranking por Base vs Média do Recorte
           ChartManager.render('fuelPerfBaseChart', {
             type: 'bar',
             data: {
@@ -9140,13 +9746,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                   type: 'bar',
                   label: 'Média Base (km/L)',
                   data: perfChartBases.map(b => Number(b.mediaKml.toFixed(2))),
-                  backgroundColor: perfChartBases.map(b => b.mediaKml >= mediaGeralKml ? '#065F46' : '#DC2626'),
+                  backgroundColor: perfChartBases.map(b => b.mediaKml >= perfMediaRefKml ? '#065F46' : '#DC2626'),
                   borderRadius: 4
                 },
                 {
                   type: 'line',
-                  label: `Média Frota (${mediaGeralKml.toFixed(2)} km/L)`,
-                  data: perfChartBases.map(() => Number(mediaGeralKml.toFixed(2))),
+                  label: `Média Recorte (${perfMediaRefKml.toFixed(2)} km/L)`,
+                  data: perfChartBases.map(() => Number(perfMediaRefKml.toFixed(2))),
                   borderColor: '#043927',
                   borderDash: [6, 4],
                   borderWidth: 2,
@@ -9160,9 +9766,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 tooltip: {
                   callbacks: {
                     label: ctx => {
-                      if (ctx.datasetIndex === 1) return ` Média Frota: ${ctx.raw.toFixed(2)} km/L`;
+                      if (ctx.datasetIndex === 1) return ` Média Recorte: ${ctx.raw.toFixed(2)} km/L`;
                       const b = perfChartBases[ctx.dataIndex];
-                      return ` ${b.base}: ${b.mediaKml.toFixed(2)} km/L (${Utils.formatCurrency(b.custoKm)}/km • ${Utils.formatNumber(b.kmValidos,0)} km)`;
+                      return ` ${b.base}: ${b.mediaKml.toFixed(2)} km/L (${Utils.formatCurrency(b.custoKm)}/km • ${Utils.formatNumber(b.kmValidos, 0)} km)`;
                     }
                   }
                 }
@@ -9177,6 +9783,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           });
 
+          // Gráfico: Performance por Modelo
           ChartManager.render('fuelPerfModeloChart', {
             type: 'bar',
             data: {
@@ -9196,7 +9803,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                   callbacks: {
                     label: ctx => {
                       const m = perfChartMods[ctx.dataIndex];
-                      return ` ${m.modelo}: ${m.mediaKml.toFixed(2)} km/L • ${Utils.formatCurrency(m.custoKm)}/km (${Utils.formatNumber(m.kmValidos,0)} km)`;
+                      return ` ${m.modelo}: ${m.mediaKml.toFixed(2)} km/L • ${Utils.formatCurrency(m.custoKm)}/km (${Utils.formatNumber(m.kmValidos, 0)} km)`;
                     }
                   }
                 }
