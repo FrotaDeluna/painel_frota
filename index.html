@@ -1051,9 +1051,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         alerta: '',
         search: '',
         perfView: 'todos',
-        perfPeriodMode: 'consolidado',
+        perfPeriodMode: 'mes',
         perfMonth: '',
+        perfMonthFrom: '',
+        perfMonthTo: '',
         perfWeek: '',
+        perfWeekFrom: '',
+        perfWeekTo: '',
         perfSelectedBases: [],
         perfBaseSearch: '',
         perfTrendFuel: '',
@@ -2627,6 +2631,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           urls.push({ url, fname });
         };
 
+        const fetchTimeoutMs = category === 'fuel' ? 45000 : 12000;
         if (!isFileProtocol) {
           for (const fname of [...new Set(candidates)]) {
             if (fname.startsWith('http') || fname.startsWith('/')) {
@@ -2640,17 +2645,29 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           }
 
-          const attempts = urls.map(async ({ url, fname }) => {
-            const resp = await Utils.fetchWithTimeout(url, 6000);
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            const buf = await resp.arrayBuffer();
-            if (!this.isValidExcelBuffer(buf)) throw new Error('Not Excel');
-            return { buf, fname };
-          });
+          if (category === 'fuel') {
+            // Para planilhas grandes (~12 MB), tenta sequencialmente para evitar baixar múltiplas cópias em paralelo
+            for (const { url, fname } of urls) {
+              try {
+                const resp = await Utils.fetchWithTimeout(url, fetchTimeoutMs);
+                if (!resp.ok) continue;
+                const buf = await resp.arrayBuffer();
+                if (this.isValidExcelBuffer(buf)) return { buf, fname };
+              } catch (_) {}
+            }
+          } else {
+            const attempts = urls.map(async ({ url, fname }) => {
+              const resp = await Utils.fetchWithTimeout(url, fetchTimeoutMs);
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              const buf = await resp.arrayBuffer();
+              if (!this.isValidExcelBuffer(buf)) throw new Error('Not Excel');
+              return { buf, fname };
+            });
 
-          try {
-            return await Promise.any(attempts);
-          } catch (_) {}
+            try {
+              return await Promise.any(attempts);
+            } catch (_) {}
+          }
         }
 
         // Fallback via API do GitHub (suporta repositório público ou privado com Token configurado)
@@ -2677,7 +2694,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             if (ghToken && ghRepo) {
               const apiUrl = `https://api.github.com/repos/${ghRepo}/contents/${encodeURI(matched.name)}`;
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 6000);
+              const timer = setTimeout(() => controller.abort(), fetchTimeoutMs);
               try {
                 const resp = await fetch(apiUrl, {
                   cache: 'no-store',
@@ -2699,7 +2716,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
 
             if (matched.download_url) {
-              const resp = await Utils.fetchWithTimeout(matched.download_url, 6000);
+              const resp = await Utils.fetchWithTimeout(matched.download_url, fetchTimeoutMs);
               if (resp.ok) {
                 const buf = await resp.arrayBuffer();
                 if (this.isValidExcelBuffer(buf)) {
@@ -3717,10 +3734,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const { buf, fname } = found;
         const sig = Utils.computeBufferSignature(buf, fname);
-        const prevSig = localStorage.getItem('deluna_fuel_repo_sig_v4') || '';
+        const prevSig = localStorage.getItem('deluna_fuel_repo_sig_v5') || '';
         const hasValidParsedFuel = !!(
           AppState.fuelData &&
-          AppState.fuelData.parserVersion === 4 &&
+          AppState.fuelData.parserVersion === 5 &&
           AppState.fuelData.placas?.length > 0 &&
           (AppState.fuelData.rawCube?.length > 0 || (AppState.fuelData.combustiveis || []).some(c => c.mediaKml > 0))
         );
@@ -3731,7 +3748,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const ok = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
         if (ok) {
-          localStorage.setItem('deluna_fuel_repo_sig_v4', sig);
+          localStorage.setItem('deluna_fuel_repo_sig_v5', sig);
           localStorage.setItem('deluna_fuel_repo_xlsx_path', fname);
           UI.toast(`Relatório de Combustível "${fname}" atualizado automaticamente!`, 'success');
           return true;
@@ -4028,14 +4045,20 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       },
 
       // Recalcula todas as visões da aba Performance sob demanda a partir do rawCube (Mês / Semana / Bases)
-      computePerformanceSlice(fd, { periodMode = 'consolidado', monthVal = '', weekVal = '', selectedBases = [], trendFuel = '' } = {}) {
+      computePerformanceSlice(fd, { periodMode = 'mes', monthVal = '', monthFrom = '', monthTo = '', weekVal = '', weekFrom = '', weekTo = '', selectedBases = [], trendFuel = '' } = {}) {
         const hasCube = !!(fd && Array.isArray(fd.rawCube) && fd.rawCube.length > 0);
         if (!hasCube) return null;
 
         const { dictBases, dictModelos, dictPlacas, dictCats, rawCube, weekMeta = [], monthMeta = [] } = fd;
         const baseSet = (Array.isArray(selectedBases) && selectedBases.length > 0) ? new Set(selectedBases) : null;
-        const mFilter = periodMode === 'mes' && monthVal ? Number(monthVal) : 0;
-        const wFilter = periodMode === 'semana' && weekVal ? Number(weekVal) : 0;
+        const mFilter = monthVal ? Number(monthVal) : 0;
+        const mFrom = monthFrom ? Number(monthFrom) : 0;
+        const mTo = monthTo ? Number(monthTo) : 0;
+        const wFilter = weekVal ? Number(weekVal) : 0;
+        const wFrom = weekFrom ? Number(weekFrom) : 0;
+        const wTo = weekTo ? Number(weekTo) : 0;
+        const hasMonthRange = !mFilter && (mFrom > 0 || mTo > 0);
+        const hasWeekRange = !wFilter && (wFrom > 0 || wTo > 0);
         const catOrder = ['Diesel', 'Gasolina', 'Etanol', 'GNV', 'Outros'];
 
         const fuelAgg = {};
@@ -4072,10 +4095,20 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             periodBaseAgg[pKey].bases[bName].gasV += gasV;
           }
 
-          // Aplica filtro de período específico (mês selecionado ou semana selecionada)
+          // Aplica filtros de período (mês específico, semana específica ou intervalo De/Até)
           if (mFilter > 0 && m !== mFilter) continue;
+          if (hasMonthRange) {
+            if (m === 0 || m > 11) continue;
+            if (mFrom > 0 && m < mFrom) continue;
+            if (mTo > 0 && m > mTo) continue;
+          }
           if (wFilter > 0 && w !== wFilter) continue;
-          // No modo Por Semana (todas), ignora linhas sem semana (Dez/26)
+          if (hasWeekRange) {
+            if (w === 0) continue;
+            if (wFrom > 0 && w < wFrom) continue;
+            if (wTo > 0 && w > wTo) continue;
+          }
+          // No modo Por Semana (sem filtro específico), ignora linhas sem semana (Dez/26)
           if (periodMode === 'semana' && w === 0) continue;
 
           // Combustíveis
@@ -4240,13 +4273,28 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           };
         });
 
-        // Série temporal para o gráfico de desempenho por semana ou por mês
+        // Série temporal para o gráfico de desempenho por semana ou por mês (respeitando intervalo De/Até)
+        const weekMetaFiltered = weekMeta.filter(x => {
+          if (hasWeekRange) {
+            if (wFrom > 0 && x.w < wFrom) return false;
+            if (wTo > 0 && x.w > wTo) return false;
+          }
+          return true;
+        });
+        const monthMetaFiltered = monthMeta.filter(x => {
+          if (x.m > 11) return false;
+          if (hasMonthRange) {
+            if (mFrom > 0 && x.m < mFrom) return false;
+            if (mTo > 0 && x.m > mTo) return false;
+          }
+          return true;
+        });
         const periodKeys = periodMode === 'semana'
-          ? weekMeta.map(x => x.w)
-          : monthMeta.filter(x => x.m <= 11).map(x => x.m);
+          ? weekMetaFiltered.map(x => x.w)
+          : monthMetaFiltered.map(x => x.m);
         const periodLabels = periodMode === 'semana'
-          ? weekMeta.map(x => x.shortLabel)
-          : monthMeta.filter(x => x.m <= 11).map(x => x.label);
+          ? weekMetaFiltered.map(x => x.shortLabel)
+          : monthMetaFiltered.map(x => x.label);
 
         const trendBases = baseSet
           ? [...baseSet].filter(b => b !== 'Não Identificada (Dez/26)').slice(0, 8)
@@ -4574,7 +4622,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const payload = {
           key: 'main',
-          parserVersion: 4,
+          parserVersion: 5,
           fileName,
           syncedAt: new Date().toISOString(),
           bases,
@@ -8457,12 +8505,64 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.fuelUI.perfPeriodMode = mode;
         if (mode === 'consolidado') {
           AppState.fuelUI.perfMonth = '';
+          AppState.fuelUI.perfMonthFrom = '';
+          AppState.fuelUI.perfMonthTo = '';
           AppState.fuelUI.perfWeek = '';
+          AppState.fuelUI.perfWeekFrom = '';
+          AppState.fuelUI.perfWeekTo = '';
         } else if (mode === 'mes') {
           AppState.fuelUI.perfWeek = '';
+          AppState.fuelUI.perfWeekFrom = '';
+          AppState.fuelUI.perfWeekTo = '';
         } else if (mode === 'semana') {
           AppState.fuelUI.perfMonth = '';
+          AppState.fuelUI.perfMonthFrom = '';
+          AppState.fuelUI.perfMonthTo = '';
         }
+        App.renderCurrentPage();
+      },
+      selectFuelPerfMonth(val) {
+        AppState.fuelUI.perfPeriodMode = 'mes';
+        AppState.fuelUI.perfMonth = val;
+        AppState.fuelUI.perfMonthFrom = '';
+        AppState.fuelUI.perfMonthTo = '';
+        AppState.fuelUI.perfWeek = '';
+        AppState.fuelUI.perfWeekFrom = '';
+        AppState.fuelUI.perfWeekTo = '';
+        App.renderCurrentPage();
+      },
+      selectFuelPerfWeek(val) {
+        AppState.fuelUI.perfPeriodMode = 'semana';
+        AppState.fuelUI.perfWeek = val;
+        AppState.fuelUI.perfWeekFrom = '';
+        AppState.fuelUI.perfWeekTo = '';
+        AppState.fuelUI.perfMonth = '';
+        AppState.fuelUI.perfMonthFrom = '';
+        AppState.fuelUI.perfMonthTo = '';
+        App.renderCurrentPage();
+      },
+      selectFuelPerfRange(which, val) {
+        const fui = AppState.fuelUI;
+        if (fui.perfPeriodMode === 'semana') {
+          fui.perfWeek = '';
+          fui.perfMonth = '';
+          fui.perfMonthFrom = '';
+          fui.perfMonthTo = '';
+          if (which === 'from') fui.perfWeekFrom = val;
+          else fui.perfWeekTo = val;
+        } else {
+          fui.perfPeriodMode = 'mes';
+          fui.perfMonth = '';
+          fui.perfWeek = '';
+          fui.perfWeekFrom = '';
+          fui.perfWeekTo = '';
+          if (which === 'from') fui.perfMonthFrom = val;
+          else fui.perfMonthTo = val;
+        }
+        App.renderCurrentPage();
+      },
+      selectFuelPerfSingleBase(val) {
+        AppState.fuelUI.perfSelectedBases = val ? [val] : [];
         App.renderCurrentPage();
       },
       toggleFuelPerfBase(baseName) {
@@ -8506,9 +8606,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.fuelUI.modelo = '';
         AppState.fuelUI.alerta = '';
         AppState.fuelUI.search = '';
-        AppState.fuelUI.perfPeriodMode = 'consolidado';
+        AppState.fuelUI.perfPeriodMode = 'mes';
         AppState.fuelUI.perfMonth = '';
+        AppState.fuelUI.perfMonthFrom = '';
+        AppState.fuelUI.perfMonthTo = '';
         AppState.fuelUI.perfWeek = '';
+        AppState.fuelUI.perfWeekFrom = '';
+        AppState.fuelUI.perfWeekTo = '';
         AppState.fuelUI.perfSelectedBases = [];
         AppState.fuelUI.perfBaseSearch = '';
         AppState.fuelUI.perfTrendFuel = '';
@@ -8529,9 +8633,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const fui = AppState.fuelUI;
         if (!fd) return UI.toast('Sem dados de combustível para exportar.', 'error');
         const slice = FuelImporter.computePerformanceSlice(fd, {
-          periodMode: fui.perfPeriodMode || 'consolidado',
+          periodMode: fui.perfPeriodMode || 'mes',
           monthVal: fui.perfMonth || '',
+          monthFrom: fui.perfMonthFrom || '',
+          monthTo: fui.perfMonthTo || '',
           weekVal: fui.perfWeek || '',
+          weekFrom: fui.perfWeekFrom || '',
+          weekTo: fui.perfWeekTo || '',
           selectedBases: fui.perfSelectedBases || [],
           trendFuel: fui.perfTrendFuel || ''
         });
@@ -8686,7 +8794,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <div class="lg:col-span-7 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
-                <h3 class="text-sm font-bold text-[#043927] mb-3">Top 12 Bases por Gasto Total (R$)</h3>
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Top 12 Bases por Gasto Total (R$) — Clique para filtrar placas</h3>
                 <div class="chart-box"><canvas id="fuelBaseChart"></canvas></div>
               </div>
               <div class="lg:col-span-5 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs flex flex-col">
@@ -8708,25 +8816,37 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           `;
         } else if (fui.subTab === 'performance') {
           const pView = fui.perfView || 'todos';
-          const pMode = fui.perfPeriodMode || 'consolidado';
+          const pMode = fui.perfPeriodMode || 'mes';
           const selBases = Array.isArray(fui.perfSelectedBases) ? fui.perfSelectedBases : [];
           const selBaseSet = new Set(selBases);
           const qPerf = Utils.normalizeStr(fui.perfSearch || '');
           const qBaseChip = Utils.normalizeStr(fui.perfBaseSearch || '');
           const show = (section) => pView === 'todos' || pView === section;
 
-          const monthOpts = (fd.monthMeta || []).filter(x => x.m >= 1 && x.m <= 11);
-          const weekOpts = fd.weekMeta || [];
+          const defaultMonthLabels = ['', 'Jan/26', 'Fev/26', 'Mar/26', 'Abr/26', 'Mai/26', 'Jun/26', 'Jul/26', 'Ago/26', 'Set/26', 'Out/26', 'Nov/26'];
+          const rawMonthOpts = (fd.monthMeta || []).filter(x => x.m >= 1 && x.m <= 11);
+          const monthOpts = rawMonthOpts.length > 0
+            ? rawMonthOpts
+            : [1,2,3,4,5,6,7,8,9,10,11].map(m => ({ m, label: defaultMonthLabels[m] }));
+          const rawWeekOpts = fd.weekMeta || [];
+          const weekOpts = rawWeekOpts.length > 0
+            ? rawWeekOpts
+            : Array.from({ length: 49 }, (_, i) => ({ w: i + 1, label: `Semana ${String(i + 1).padStart(2, '0')}`, shortLabel: `S${String(i + 1).padStart(2, '0')}` }));
+
           const allSelectableBases = [...new Set(
             (hasCube ? (fd.dictBases || []) : bases.map(b => b.base))
               .filter(b => b && b !== 'Não Identificada (Dez/26)')
           )].sort();
 
-          // Recalcula o recorte dinâmico (Período: Consolidado / Mês / Semana + Bases selecionadas)
+          // Recalcula o recorte dinâmico (Período: Consolidado / Mês / Semana / De–Até + Bases selecionadas)
           const slice = hasCube ? FuelImporter.computePerformanceSlice(fd, {
             periodMode: pMode,
             monthVal: fui.perfMonth || '',
+            monthFrom: fui.perfMonthFrom || '',
+            monthTo: fui.perfMonthTo || '',
             weekVal: fui.perfWeek || '',
+            weekFrom: fui.perfWeekFrom || '',
+            weekTo: fui.perfWeekTo || '',
             selectedBases: selBases,
             trendFuel: fui.perfTrendFuel || ''
           }) : null;
@@ -8763,7 +8883,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             totalKmVal, totalLitVal, totalGastoVal, mediaGeralKml, custoMedioKm,
             economiaTotal, placasCriticasCount: alertas.length
           };
-          const isUnfilteredAll = pMode === 'consolidado' && selBases.length === 0;
+          const isUnfilteredAll = !fui.perfMonth && !fui.perfMonthFrom && !fui.perfMonthTo && !fui.perfWeek && !fui.perfWeekFrom && !fui.perfWeekTo && selBases.length === 0 && pMode !== 'semana';
           const kpiCritCount = isUnfilteredAll ? alertas.length : pTot.placasCriticasCount;
           const kpiEcon = isUnfilteredAll ? economiaTotal : pTot.economiaTotal;
           perfMediaRefKml = pTot.mediaGeralKml;
@@ -8865,60 +8985,109 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           };
 
           // Descrição legível do recorte ativo
-          const activePeriodLabel = pMode === 'semana'
-            ? (fui.perfWeek ? (weekOpts.find(x => String(x.w) === String(fui.perfWeek))?.label || `Semana ${fui.perfWeek}`) : 'Todas as Semanas (Visão Semanal)')
-            : pMode === 'mes'
-              ? (fui.perfMonth ? (monthOpts.find(x => String(x.m) === String(fui.perfMonth))?.label || `Mês ${fui.perfMonth}`) : 'Todos os Meses (Visão Mensal)')
-              : 'Consolidado Anual 2026';
+          const getMonthLbl = (m) => monthOpts.find(x => String(x.m) === String(m))?.label || `Mês ${m}`;
+          const getWeekLbl = (w) => weekOpts.find(x => String(x.w) === String(w))?.label || `Sem ${w}`;
+          let activePeriodLabel = 'Consolidado Anual 2026';
+          if (fui.perfWeek) {
+            activePeriodLabel = getWeekLbl(fui.perfWeek);
+          } else if (fui.perfWeekFrom || fui.perfWeekTo) {
+            activePeriodLabel = `Semanas: ${fui.perfWeekFrom ? 'S' + String(fui.perfWeekFrom).padStart(2,'0') : 'S01'} até ${fui.perfWeekTo ? 'S' + String(fui.perfWeekTo).padStart(2,'0') : 'S49'}`;
+          } else if (fui.perfMonth) {
+            activePeriodLabel = getMonthLbl(fui.perfMonth);
+          } else if (fui.perfMonthFrom || fui.perfMonthTo) {
+            activePeriodLabel = `Meses: ${fui.perfMonthFrom ? getMonthLbl(fui.perfMonthFrom) : 'Jan/26'} até ${fui.perfMonthTo ? getMonthLbl(fui.perfMonthTo) : 'Nov/26'}`;
+          } else if (pMode === 'semana') {
+            activePeriodLabel = 'Visão Semanal (Sem 01–49)';
+          } else if (pMode === 'mes') {
+            activePeriodLabel = 'Visão Mensal (Jan–Nov/26)';
+          }
 
           const activeBasesLabel = selBases.length === 0
             ? 'Todas as Bases'
             : (selBases.length <= 4 ? selBases.join(', ') : `${selBases.length} bases selecionadas`);
 
           const visibleBaseChips = allSelectableBases.filter(b => !qBaseChip || Utils.normalizeStr(b).includes(qBaseChip));
+          const isWeekRangeMode = pMode === 'semana';
 
           subHTML = `
-            <!-- BARRA DE FILTROS DE PERÍODO (POR SEMANA / POR MÊS) + SELEÇÃO DE BASES -->
-            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-5 shadow-xs space-y-4">
+            <!-- PAINEL DE FILTROS: PERÍODO (POR SEMANA / POR MÊS / INTERVALO) + SELEÇÃO DE BASES -->
+            <div class="bg-white rounded-xl border-2 border-[#043927]/20 p-4 mb-5 shadow-xs space-y-4">
+              <!-- Linha 1: Tipo de Visualização Temporal -->
               <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#DCE5E2]">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="font-bold text-[#043927] uppercase text-[11px] mr-1">Analisar por Período:</span>
-                  <button onclick="Pages.setFuelPerfPeriodMode('consolidado')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='consolidado' ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Consolidado</button>
-                  <button onclick="Pages.setFuelPerfPeriodMode('mes')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='mes' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Mês</button>
-                  <button onclick="Pages.setFuelPerfPeriodMode('semana')" class="px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='semana' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Semana</button>
-
-                  ${pMode === 'mes' ? `
-                    <select onchange="Pages.setFuelUI('perfMonth', this.value)" class="ml-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-[#043927]/40 font-bold text-[#043927]">
-                      <option value="">Todos os Meses (Jan–Nov/26)</option>
-                      ${monthOpts.map(m => `<option value="${m.m}" ${String(fui.perfMonth)===String(m.m)?'selected':''}>${Utils.escapeHTML(m.label)}</option>`).join('')}
-                    </select>
-                  ` : ''}
-
-                  ${pMode === 'semana' ? `
-                    <select onchange="Pages.setFuelUI('perfWeek', this.value)" class="ml-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-[#043927]/40 font-bold text-[#043927]">
-                      <option value="">Todas as Semanas (Sem 01–49)</option>
-                      ${weekOpts.map(w => `<option value="${w.w}" ${String(fui.perfWeek)===String(w.w)?'selected':''}>${Utils.escapeHTML(w.label)}</option>`).join('')}
-                    </select>
-                  ` : ''}
+                  <span class="font-extrabold text-[#043927] uppercase text-[11px] flex items-center gap-1.5 mr-1">
+                    <i data-lucide="calendar-range" class="w-4 h-4 text-[#059669]"></i>
+                    Filtro por Período:
+                  </span>
+                  <button onclick="Pages.setFuelPerfPeriodMode('mes')" class="px-3.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='mes' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Mês</button>
+                  <button onclick="Pages.setFuelPerfPeriodMode('semana')" class="px-3.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='semana' ? 'bg-[#043927] text-white ring-2 ring-[#10B981]/50' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Por Semana</button>
+                  <button onclick="Pages.setFuelPerfPeriodMode('consolidado')" class="px-3.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${pMode==='consolidado' ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] text-slate-700 border border-[#DCE5E2] hover:bg-emerald-50'}">Consolidado Ano</button>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#043927] font-semibold text-[11px]">
+                  <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#043927] font-bold text-[11px]">
                     ${Utils.escapeHTML(activePeriodLabel)} • ${Utils.escapeHTML(activeBasesLabel)}
                   </span>
-                  <button onclick="Pages.resetFuelFilters()" class="px-2.5 py-1.5 rounded-lg bg-white border border-[#DCE5E2] hover:bg-slate-50 text-slate-600 font-semibold cursor-pointer">Limpar Tudo</button>
+                  <button onclick="Pages.resetFuelFilters()" class="px-2.5 py-1.5 rounded-lg bg-white border border-[#DCE5E2] hover:bg-slate-50 text-slate-600 font-semibold cursor-pointer">Limpar Filtros</button>
                 </div>
               </div>
 
-              <!-- Seletor Múltiplo de Bases -->
-              <div>
+              <!-- Linha 2: Dropdowns de Período SEMPRE VISÍVEIS (Mês, Semana, De, Até, Base Rápida) -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-[#043927] mb-1">Filtrar por Mês</label>
+                  <select onchange="Pages.selectFuelPerfMonth(this.value)" class="w-full px-3 py-2 rounded-lg border font-semibold ${fui.perfMonth ? 'bg-emerald-50 border-[#043927] text-[#043927]' : 'bg-[#F4F7F6] border-[#DCE5E2] text-slate-800'}">
+                    <option value="">Todos os Meses (Jan–Nov/26)</option>
+                    ${monthOpts.map(m => `<option value="${m.m}" ${String(fui.perfMonth)===String(m.m)?'selected':''}>${Utils.escapeHTML(m.label)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-[#043927] mb-1">Filtrar por Semana</label>
+                  <select onchange="Pages.selectFuelPerfWeek(this.value)" class="w-full px-3 py-2 rounded-lg border font-semibold ${fui.perfWeek ? 'bg-emerald-50 border-[#043927] text-[#043927]' : 'bg-[#F4F7F6] border-[#DCE5E2] text-slate-800'}">
+                    <option value="">Todas as Semanas (Sem 01–49)</option>
+                    ${weekOpts.map(w => `<option value="${w.w}" ${String(fui.perfWeek)===String(w.w)?'selected':''}>${Utils.escapeHTML(w.label)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-[#6B7280] mb-1">${isWeekRangeMode ? 'Intervalo: Semana Inicial' : 'Intervalo: Mês Inicial'}</label>
+                  <select onchange="Pages.selectFuelPerfRange('from', this.value)" class="w-full px-3 py-2 rounded-lg border ${(isWeekRangeMode ? fui.perfWeekFrom : fui.perfMonthFrom) ? 'bg-emerald-50 border-[#043927] text-[#043927] font-semibold' : 'bg-[#F4F7F6] border-[#DCE5E2] text-slate-800'}">
+                    <option value="">${isWeekRangeMode ? 'Início (Sem 01)' : 'Início (Jan/26)'}</option>
+                    ${isWeekRangeMode
+                      ? weekOpts.map(w => `<option value="${w.w}" ${String(fui.perfWeekFrom)===String(w.w)?'selected':''}>${Utils.escapeHTML(w.label)}</option>`).join('')
+                      : monthOpts.map(m => `<option value="${m.m}" ${String(fui.perfMonthFrom)===String(m.m)?'selected':''}>${Utils.escapeHTML(m.label)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-[#6B7280] mb-1">${isWeekRangeMode ? 'Intervalo: Semana Final' : 'Intervalo: Mês Final'}</label>
+                  <select onchange="Pages.selectFuelPerfRange('to', this.value)" class="w-full px-3 py-2 rounded-lg border ${(isWeekRangeMode ? fui.perfWeekTo : fui.perfMonthTo) ? 'bg-emerald-50 border-[#043927] text-[#043927] font-semibold' : 'bg-[#F4F7F6] border-[#DCE5E2] text-slate-800'}">
+                    <option value="">${isWeekRangeMode ? 'Fim (Sem 49)' : 'Fim (Nov/26)'}</option>
+                    ${isWeekRangeMode
+                      ? weekOpts.map(w => `<option value="${w.w}" ${String(fui.perfWeekTo)===String(w.w)?'selected':''}>${Utils.escapeHTML(w.label)}</option>`).join('')
+                      : monthOpts.map(m => `<option value="${m.m}" ${String(fui.perfMonthTo)===String(m.m)?'selected':''}>${Utils.escapeHTML(m.label)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-[#043927] mb-1">Base Rápida (ou selecione abaixo)</label>
+                  <select onchange="Pages.selectFuelPerfSingleBase(this.value)" class="w-full px-3 py-2 rounded-lg border font-semibold ${selBases.length===1 ? 'bg-emerald-50 border-[#043927] text-[#043927]' : 'bg-[#F4F7F6] border-[#DCE5E2] text-slate-800'}">
+                    <option value="">${selBases.length > 1 ? `${selBases.length} bases marcadas abaixo` : 'Todas as Bases'}</option>
+                    ${allSelectableBases.map(b => `<option value="${Utils.escapeHTML(b)}" ${selBases.length===1 && selBases[0]===b ? 'selected' : ''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+
+              <!-- Linha 3: Seletor Múltiplo de Bases (Chips clicáveis para comparar várias bases) -->
+              <div class="pt-3 border-t border-[#DCE5E2]">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-bold text-[#043927] uppercase text-[11px]">Selecionar Bases:</span>
+                    <span class="font-bold text-[#043927] uppercase text-[11px]">Comparar Múltiplas Bases:</span>
                     <span class="text-[11px] text-[#6B7280]">${selBases.length === 0 ? `Todas ativas (${allSelectableBases.length})` : `${selBases.length} de ${allSelectableBases.length} selecionada(s)`}</span>
                   </div>
                   <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <input type="text" value="${Utils.escapeHTML(fui.perfBaseSearch || '')}" oninput="Pages.setFuelUI('perfBaseSearch', this.value)" placeholder="Filtrar base..." class="px-2.5 py-1 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] w-36 text-xs" />
+                    <input type="text" value="${Utils.escapeHTML(fui.perfBaseSearch || '')}" oninput="Pages.setFuelUI('perfBaseSearch', this.value)" placeholder="Buscar base..." class="px-2.5 py-1 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] w-36 text-xs" />
                     <button onclick="Pages.selectTopFuelPerfBases(5)" class="px-2.5 py-1 rounded-lg bg-[#F4F7F6] hover:bg-emerald-50 border border-[#DCE5E2] font-semibold text-[#043927] cursor-pointer">Top 5 Gasto</button>
                     <button onclick="Pages.clearFuelPerfBases()" class="px-2.5 py-1 rounded-lg ${selBases.length===0 ? 'bg-[#043927] text-white' : 'bg-[#F4F7F6] hover:bg-emerald-50 text-[#043927] border border-[#DCE5E2]'} font-semibold cursor-pointer">Todas as Bases</button>
                   </div>
@@ -8931,7 +9100,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                 </div>
               </div>
 
-              <!-- Sub-navegação interna de foco + Busca + CSV -->
+              <!-- Linha 4: Sub-navegação interna de foco + Busca + CSV -->
               <div class="pt-3 border-t border-[#DCE5E2] flex flex-wrap items-center justify-between gap-2.5">
                 <div class="flex flex-wrap gap-1.5 text-xs">
                   ${[
@@ -8954,8 +9123,14 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             </div>
 
             ${!hasCube ? `
-              <div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">
-                <strong>Atenção:</strong> A planilha carregada ainda não contém a aba analítica <code>Combustível</code> (linha a linha). Importe ou sincronize a nova planilha com a aba <code>Combustível</code> para liberar os filtros dinâmicos por Semana, Mês, Bases e o detalhamento Diesel/Gasolina/Etanol/GNV.
+              <div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <strong>Planilha sem a aba linha a linha <code>Combustível</code>:</strong> Clique em <em>Sincronizar Repositório</em> ou importe o novo arquivo <code>Relatorio_Gerencial_Combustivel_2026.xlsx</code> (com a aba <code>Combustível</code>) para ativar o recálculo por Semana, Mês, Intervalo e Diesel/Gasolina/Etanol/GNV.
+                </div>
+                <div class="flex gap-2 shrink-0">
+                  <button onclick="Pages.syncFuelRepoNow()" class="px-3 py-1.5 rounded-lg bg-[#065F46] text-white font-bold cursor-pointer">Sincronizar Agora</button>
+                  <button onclick="FuelImporter.triggerUpload()" class="px-3 py-1.5 rounded-lg bg-[#043927] text-white font-bold cursor-pointer">Importar Excel</button>
+                </div>
               </div>
             ` : ''}
 
