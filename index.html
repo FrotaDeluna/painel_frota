@@ -81,6 +81,7 @@
   <input type="file" id="backupFileInput" accept=".json" class="hidden" />
   <input type="file" id="financeFileInput" accept=".xlsx,.xls" class="hidden" />
   <input type="file" id="checklistFileInput" accept=".xlsx,.xls" class="hidden" />
+  <input type="file" id="fuelFileInput" accept=".xlsx,.xls" class="hidden" />
 
   <!-- Container de Toasts -->
   <div id="toastContainer" class="fixed top-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
@@ -169,6 +170,10 @@
         <button data-page="financeiro" onclick="Router.go('financeiro')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
           <span class="flex items-center gap-2.5"><i data-lucide="wallet" class="w-4 h-4 shrink-0"></i><span>Financeiro &amp; Custos</span></span>
           <span id="sidebarFinBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">0</span>
+        </button>
+        <button data-page="combustivel" onclick="Router.go('combustivel')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-[#065F46] hover:text-white transition text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="fuel" class="w-4 h-4 shrink-0"></i><span>Gestão de Combustível</span></span>
+          <span id="sidebarFuelBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">0</span>
         </button>
 
         <div class="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-200/60">Governança & Sistema</div>
@@ -702,7 +707,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
     class HistRepository {
       constructor() {
         this.dbName = 'FleetBI_HistDB';
-        this.dbVersion = 4;
+        this.dbVersion = 5;
         this.db = null;
         this.initPromise = null;
         this.memStores = {
@@ -720,7 +725,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           slaGlosas: new Map(),
           slaAlertsLog: new Map(),
           checklists: new Map(),
-          checklistInconformidades: new Map()
+          checklistInconformidades: new Map(),
+          fuelData: new Map()
         };
         this._autoId = 1;
       }
@@ -739,7 +745,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           slaGlosas: 'occurrence_id',
           slaAlertsLog: 'id',
           checklists: 'id',
-          checklistInconformidades: 'id'
+          checklistInconformidades: 'id',
+          fuelData: 'key'
         };
         return map[storeName] || 'id';
       }
@@ -760,6 +767,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         if (!db.objectStoreNames.contains('slaAlertsLog')) db.createObjectStore('slaAlertsLog', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('checklists')) db.createObjectStore('checklists', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('checklistInconformidades')) db.createObjectStore('checklistInconformidades', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('fuelData')) db.createObjectStore('fuelData', { keyPath: 'key' });
       }
 
       _openDB(version = null) {
@@ -1035,6 +1043,16 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       slaAlertsLog: [],
       checklists: [],
       checklistInconformidades: [],
+      fuelData: null,
+      fuelUI: {
+        subTab: 'gerencial',
+        base: '',
+        modelo: '',
+        alerta: '',
+        search: '',
+        liveStatus: 'Aguardando Planilha',
+        lastSyncText: ''
+      },
       maintUI: {
         subTab: 'oficina',
         statusFilter: '',
@@ -1530,6 +1548,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         await Importer.autoLoadFromRepository('', { checkUpdates: false });
         await FinanceImporter.autoLoadFromRepository('', { checkUpdates: false });
         await ChecklistImporter.autoLoadFromRepository('', { checkUpdates: false });
+        await FuelImporter.autoLoadFromRepository('', { checkUpdates: false });
         await App.reloadFromDB();
         UI.toast('Painel sincronizado com os dados mais recentes!', 'success');
       }
@@ -1579,12 +1598,13 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           }
 
-          const [fOk, finOk, chkOk] = await Promise.all([
+          const [fOk, finOk, chkOk, fuelOk] = await Promise.all([
             Importer.autoLoadFromRepository('', { checkUpdates: true }),
             FinanceImporter.autoLoadFromRepository('', { checkUpdates: true }),
-            ChecklistImporter.autoLoadFromRepository('', { checkUpdates: true })
+            ChecklistImporter.autoLoadFromRepository('', { checkUpdates: true }),
+            FuelImporter.autoLoadFromRepository('', { checkUpdates: true })
           ]);
-          if (fOk || finOk || chkOk || !hadLocalData) {
+          if (fOk || finOk || chkOk || fuelOk || !hadLocalData) {
             await App.reloadFromDB({ skipRender: true });
           }
         } catch (err) {
@@ -2628,6 +2648,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             if (category === 'checklist') {
               return /(checklist|aderencia)/.test(n);
             }
+            if (category === 'fuel') {
+              return /(combustivel|abastecimento)/.test(n);
+            }
             return /(base|frota|veiculo|manut|betafleet)/.test(n) && !/(pagamento|financeiro)/.test(n);
           });
 
@@ -3641,6 +3664,323 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
       }
     };
 
+
+
+    /* =========================================================================
+     * 6.65 MOTOR DE COMBUSTÍVEL — GESTÃO DE ABASTECIMENTO & EFICIÊNCIA (EXCEL)
+     * ========================================================================= */
+    const FuelImporter = {
+      getRepoCandidateFiles() {
+        const custom = (localStorage.getItem('deluna_fuel_repo_xlsx_path') || '').trim();
+        const defaults = [
+          'Relatorio_Gerencial_Combustivel_2026.xlsx',
+          'Relatorio_Gerencial_Combustivel.xlsx',
+          'relatorio_gerencial_combustivel_2026.xlsx',
+          'combustivel.xlsx'
+        ];
+        return [...new Set([custom, ...defaults].filter(Boolean))];
+      },
+
+      triggerUpload() {
+        const inp = document.getElementById('fuelFileInput');
+        if (!inp) return;
+        inp.value = '';
+        inp.click();
+      },
+
+      async autoLoadFromRepository(customFileName = '', { checkUpdates = false } = {}) {
+        if (customFileName) {
+          localStorage.setItem('deluna_fuel_repo_xlsx_path', customFileName.trim());
+        }
+        const candidates = customFileName
+          ? [customFileName.trim(), ...this.getRepoCandidateFiles()]
+          : this.getRepoCandidateFiles();
+
+        const found = await Importer.fetchExcelFromCandidates(candidates, 'fuel');
+        if (!found) return false;
+
+        const { buf, fname } = found;
+        const sig = Utils.computeBufferSignature(buf, fname);
+        const prevSig = localStorage.getItem('deluna_fuel_repo_sig') || '';
+        if (checkUpdates && AppState.fuelData && AppState.fuelData.placas?.length > 0 && sig === prevSig) {
+          AppState.fuelUI.liveStatus = 'Repositório Sincronizado';
+          return true;
+        }
+
+        const ok = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
+        if (ok) {
+          localStorage.setItem('deluna_fuel_repo_sig', sig);
+          localStorage.setItem('deluna_fuel_repo_xlsx_path', fname);
+          UI.toast(`Relatório de Combustível "${fname}" atualizado automaticamente!`, 'success');
+          return true;
+        }
+        return false;
+      },
+
+      async handleManualFile(file) {
+        if (!file) return;
+        try {
+          UI.toast('Processando planilha de Combustível...', 'info');
+          const buf = await file.arrayBuffer();
+          const ok = await this.processBuffer(buf, file.name, { silent: false, sourceLabel: 'Upload Manual' });
+          if (ok) {
+            UI.toast(`Planilha "${file.name}" importada com sucesso!`, 'success');
+          }
+        } catch (err) {
+          UI.showErrorModal('Erro na Planilha de Combustível', err.message);
+        }
+      },
+
+      num(v) {
+        if (v === null || v === undefined || v === '') return 0;
+        if (typeof v === 'number') return isNaN(v) ? 0 : v;
+        const p = Utils.parseCurrencyBR(v);
+        return p === null || isNaN(p) ? 0 : p;
+      },
+
+      async processBuffer(arrayBuffer, fileName = 'Relatorio_Gerencial_Combustivel_2026.xlsx', { silent = false, sourceLabel = 'Importação' } = {}) {
+        const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+        const shBase = Importer.findSheet(wb, 'analise por base');
+        const shModelo = Importer.findSheet(wb, 'analise por modelo');
+        const shPlaca = Importer.findSheet(wb, 'analise por placa');
+        const shTemp = Importer.findSheet(wb, 'evolucao temporal');
+        const shResumo = Importer.findSheet(wb, 'resumo');
+        const shAlertas = Importer.findSheet(wb, 'alertas inteligentes');
+
+        if (!shBase && !shPlaca && !shTemp) {
+          if (!silent) UI.showErrorModal('Abas Ausentes', 'Não foram localizadas as abas do Relatório Gerencial de Combustível (ex: "Análise por Base", "Análise por Placa", "Evolução Temporal").');
+          return false;
+        }
+
+        const findHeaderRow = (matrix, needle) => {
+          for (let i = 0; i < Math.min(25, matrix.length); i++) {
+            const line = (matrix[i] || []).map(c => Utils.normalizeStr(c)).join(' ');
+            if (line.includes(needle)) return i;
+          }
+          return -1;
+        };
+
+        // 1. Análise por Base
+        const bases = [];
+        if (shBase) {
+          const mat = XLSX.utils.sheet_to_json(shBase, { header: 1, defval: '' });
+          const hr = findHeaderRow(mat, 'ranking custo');
+          if (hr !== -1) {
+            for (let r = hr + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const baseName = String(row[1] || '').trim();
+              if (!baseName || Utils.normalizeStr(baseName).startsWith('total')) continue;
+              const gasto = this.num(row[5]);
+              const litros = this.num(row[4]);
+              if (gasto <= 0 && litros <= 0) continue;
+              const kmVal = this.num(row[7]);
+              const litVal = this.num(row[8]);
+              const mediaKml = this.num(row[9]) || (litVal > 0 ? kmVal / litVal : 0);
+              const custoKm = this.num(row[10]) || (kmVal > 0 ? gasto / kmVal : 0);
+              bases.push({
+                ranking: String(row[0] || '').trim(),
+                base: baseName,
+                veiculos: Math.round(this.num(row[2])),
+                abastecimentos: Math.round(this.num(row[3])),
+                litrosTotais: litros,
+                gastoTotal: gasto,
+                kmValidos: kmVal,
+                litrosValidos: litVal,
+                mediaKml,
+                custoKm,
+                economiaPotencial: this.num(row[11])
+              });
+            }
+          }
+        }
+
+        // 2. Análise por Modelo
+        const modelos = [];
+        if (shModelo) {
+          const mat = XLSX.utils.sheet_to_json(shModelo, { header: 1, defval: '' });
+          const hr = findHeaderRow(mat, 'modelo (carro)');
+          if (hr !== -1) {
+            for (let r = hr + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const modName = String(row[1] || '').trim();
+              if (!modName || Utils.normalizeStr(modName).startsWith('total')) continue;
+              const gasto = this.num(row[5]);
+              const litros = this.num(row[4]);
+              if (gasto <= 0 && litros <= 0) continue;
+              const kmVal = this.num(row[7]);
+              const mediaKml = this.num(row[8]) || (litros > 0 && kmVal > 0 ? kmVal / litros : 0);
+              const custoKm = this.num(row[9]) || (kmVal > 0 ? gasto / kmVal : 0);
+              modelos.push({
+                ranking: String(row[0] || '').trim(),
+                modelo: modName,
+                veiculos: Math.round(this.num(row[2])),
+                abastecimentos: Math.round(this.num(row[3])),
+                litrosTotais: litros,
+                gastoTotal: gasto,
+                kmValidos: kmVal,
+                mediaKml,
+                custoKm
+              });
+            }
+          }
+        }
+
+        // 3. Análise por Placa
+        const placas = [];
+        if (shPlaca) {
+          const mat = XLSX.utils.sheet_to_json(shPlaca, { header: 1, defval: '' });
+          const hr = findHeaderRow(mat, 'base principal');
+          if (hr !== -1) {
+            for (let r = hr + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const placa = Utils.normalizePlate(row[0]);
+              if (!placa || Utils.normalizeStr(placa).startsWith('total')) continue;
+              const mediaPlaca = this.num(row[9]);
+              const mediaModelo = this.num(row[10]);
+              let desvio = row[11] !== '' && !isNaN(Number(row[11])) ? Number(row[11]) : null;
+              if (desvio === null && mediaPlaca > 0 && mediaModelo > 0) {
+                desvio = (mediaPlaca - mediaModelo) / mediaModelo;
+              }
+              placas.push({
+                placa,
+                base: String(row[1] || 'Não Identificada').trim() || 'Não Identificada',
+                modelo: String(row[2] || 'Não Identificado').trim() || 'Não Identificado',
+                abastecimentos: Math.round(this.num(row[3])),
+                abastValidos: Math.round(this.num(row[4])),
+                pctOut: this.num(row[5]),
+                litrosTotais: this.num(row[6]),
+                gastoTotal: this.num(row[7]),
+                kmValidos: this.num(row[8]),
+                mediaPlaca,
+                mediaModelo,
+                desvioModelo: desvio,
+                economiaPotencial: this.num(row[12]),
+                alerta: String(row[13] || '').trim()
+              });
+            }
+          }
+        }
+
+        // 4. Evolução Temporal (Mensal)
+        const mensal = [];
+        if (shTemp) {
+          const mat = XLSX.utils.sheet_to_json(shTemp, { header: 1, defval: '' });
+          const hr = findHeaderRow(mat, 'veiculos ativos');
+          if (hr !== -1) {
+            for (let r = hr + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const mes = String(row[0] || '').trim();
+              if (!mes || Utils.normalizeStr(mes).startsWith('total') || mes.startsWith('*')) break;
+              const gasto = this.num(row[4]);
+              const litros = this.num(row[3]);
+              const kmVal = this.num(row[6]);
+              const litVal = this.num(row[7]);
+              mensal.push({
+                mes,
+                abastecimentos: Math.round(this.num(row[1])),
+                veiculosAtivos: Math.round(this.num(row[2])),
+                litrosTotais: litros,
+                gastoTotal: gasto,
+                kmValidos: kmVal,
+                litrosValidos: litVal,
+                mediaKml: this.num(row[8]) || (litVal > 0 ? kmVal / litVal : 0),
+                precoMedio: this.num(row[9]) || (litros > 0 ? gasto / litros : 0)
+              });
+            }
+          }
+        }
+
+        // 5. Resumo & Combustíveis (Tipos + Insights)
+        const combustiveis = [];
+        const insights = [];
+        if (shResumo) {
+          const mat = XLSX.utils.sheet_to_json(shResumo, { header: 1, defval: '' });
+          const hrC = findHeaderRow(mat, 'tipo de combustivel');
+          if (hrC !== -1) {
+            for (let r = hrC + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const tipo = String(row[0] || '').trim();
+              if (!tipo || Utils.normalizeStr(tipo).startsWith('total')) break;
+              const gasto = this.num(row[3]);
+              const litros = this.num(row[2]);
+              combustiveis.push({
+                tipo,
+                abastecimentos: Math.round(this.num(row[1])),
+                litrosTotais: litros,
+                gastoTotal: gasto,
+                kmValidos: this.num(row[5]),
+                precoMedio: litros > 0 ? gasto / litros : 0
+              });
+            }
+          }
+          const hrI = findHeaderRow(mat, 'frente de atuacao');
+          if (hrI !== -1) {
+            for (let r = hrI + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const prio = String(row[0] || '').trim();
+              const frente = String(row[1] || '').trim();
+              if (!prio || !frente) continue;
+              insights.push({
+                prioridade: prio,
+                frente,
+                diagnostico: String(row[2] || '').trim(),
+                impacto: String(row[3] || '').trim()
+              });
+            }
+          }
+        }
+
+        // 6. Alertas Inteligentes (Veículos >10% abaixo do modelo)
+        const alertas = [];
+        if (shAlertas) {
+          const mat = XLSX.utils.sheet_to_json(shAlertas, { header: 1, defval: '' });
+          const hrA = findHeaderRow(mat, 'litros excesso');
+          if (hrA !== -1) {
+            for (let r = hrA + 1; r < mat.length; r++) {
+              const row = mat[r];
+              const placa = Utils.normalizePlate(row[1]);
+              if (!placa || Utils.normalizeStr(String(row[0] || '')).startsWith('total')) break;
+              alertas.push({
+                rank: String(row[0] || '').trim(),
+                placa,
+                base: String(row[2] || '').trim(),
+                modelo: String(row[3] || '').trim(),
+                abastValidos: Math.round(this.num(row[4])),
+                kmValidos: this.num(row[5]),
+                litrosValidos: this.num(row[6]),
+                mediaPlaca: this.num(row[7]),
+                mediaModelo: this.num(row[8]),
+                litrosExcesso: this.num(row[9]),
+                economiaPotencial: this.num(row[10])
+              });
+            }
+          }
+        }
+
+        const payload = {
+          key: 'main',
+          fileName,
+          syncedAt: new Date().toISOString(),
+          bases,
+          modelos,
+          placas,
+          mensal,
+          combustiveis,
+          insights,
+          alertas
+        };
+
+        await repo.put('fuelData', payload);
+        AppState.fuelData = payload;
+        const hora = new Date().toLocaleTimeString('pt-BR');
+        AppState.fuelUI.liveStatus = sourceLabel;
+        AppState.fuelUI.lastSyncText = `${sourceLabel} (${fileName}) às ${hora}`;
+
+        App.updateShell();
+        if (AppState.currentPage === 'combustivel') App.renderCurrentPage();
+        return true;
+      }
+    };
 
     /* =========================================================================
      * 6.7 SERVIÇO DE NOTIFICAÇÃO POR E-MAIL (SLA VENCIDO & PAGAMENTOS ≤ 2 DIAS)
@@ -7479,6 +7819,401 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         }
       },
 
+
+      // 12.5 GESTÃO DE COMBUSTÍVEL (RELATÓRIO GERENCIAL)
+      setFuelUI(key, val) {
+        AppState.fuelUI[key] = val;
+        App.renderCurrentPage();
+      },
+      resetFuelFilters() {
+        AppState.fuelUI.base = '';
+        AppState.fuelUI.modelo = '';
+        AppState.fuelUI.alerta = '';
+        AppState.fuelUI.search = '';
+        App.renderCurrentPage();
+      },
+      async syncFuelRepoNow() {
+        const inp = document.getElementById('fuelRepoFileInput');
+        const fname = inp ? inp.value.trim() : '';
+        UI.toast('Verificando planilha de Combustível no repositório...', 'info');
+        const ok = await FuelImporter.autoLoadFromRepository(fname, { checkUpdates: false });
+        if (!ok) UI.toast('Planilha de Combustível não localizada no repositório. Faça upload manual.', 'error');
+        App.updateShell();
+        App.renderCurrentPage();
+      },
+
+      renderCombustivel(state) {
+        const fd = AppState.fuelData;
+        const fui = AppState.fuelUI;
+        const savedRepo = localStorage.getItem('deluna_fuel_repo_xlsx_path') || 'Relatorio_Gerencial_Combustivel_2026.xlsx';
+
+        if (!fd || ((!fd.placas || fd.placas.length === 0) && (!fd.bases || fd.bases.length === 0))) {
+          document.getElementById('mainContent').innerHTML = `
+            <div class="max-w-2xl mx-auto mt-8 bg-white rounded-2xl border border-[#DCE5E2] p-8 text-center shadow-sm">
+              <div class="w-14 h-14 mx-auto rounded-2xl bg-[#043927]/10 text-[#043927] flex items-center justify-center mb-4">
+                <i data-lucide="fuel" class="w-7 h-7"></i>
+              </div>
+              <h1 class="text-xl font-bold text-[#043927]">Gestão de Combustível &amp; Eficiência</h1>
+              <p class="text-xs sm:text-sm text-[#6B7280] mt-2">
+                Importe o arquivo <strong class="text-[#065F46]">Relatorio_Gerencial_Combustivel_2026.xlsx</strong> ou carregue automaticamente do repositório GitHub.
+              </p>
+              <div class="mt-5 flex flex-wrap justify-center gap-2.5">
+                <button onclick="FuelImporter.triggerUpload()" class="px-5 py-2.5 bg-[#043927] hover:bg-[#065F46] text-white text-xs font-semibold rounded-lg transition cursor-pointer">Importar Planilha Combustível (.xlsx)</button>
+              </div>
+              <div class="mt-5 p-4 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2] text-left">
+                <label class="block text-xs font-bold text-[#043927] mb-1.5">Arquivo de Combustível no Repositório:</label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input id="fuelRepoFileInput" type="text" value="${Utils.escapeHTML(savedRepo)}" class="flex-1 px-3 py-2 text-xs rounded-lg bg-white border border-[#DCE5E2] text-slate-800" />
+                  <button onclick="Pages.syncFuelRepoNow()" class="px-4 py-2 bg-[#065F46] hover:bg-[#043927] text-white text-xs font-semibold rounded-lg transition cursor-pointer">Carregar do Repositório</button>
+                </div>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        const bases = fd.bases || [];
+        const modelos = fd.modelos || [];
+        const placas = fd.placas || [];
+        const mensal = fd.mensal || [];
+        const combustiveis = fd.combustiveis || [];
+        const insights = fd.insights || [];
+        const alertas = fd.alertas || [];
+
+        const totalGasto = bases.length > 0 ? bases.reduce((a, b) => a + b.gastoTotal, 0) : placas.reduce((a, p) => a + p.gastoTotal, 0);
+        const totalLitros = bases.length > 0 ? bases.reduce((a, b) => a + b.litrosTotais, 0) : placas.reduce((a, p) => a + p.litrosTotais, 0);
+        const totalAbast = bases.length > 0 ? bases.reduce((a, b) => a + b.abastecimentos, 0) : placas.reduce((a, p) => a + p.abastecimentos, 0);
+        const totalKmVal = bases.reduce((a, b) => a + b.kmValidos, 0);
+        const totalLitVal = bases.reduce((a, b) => a + b.litrosValidos, 0);
+        const mediaGeralKml = totalLitVal > 0 ? totalKmVal / totalLitVal : 0;
+        const precoMedioL = totalLitros > 0 ? totalGasto / totalLitros : 0;
+        const custoMedioKm = totalKmVal > 0 ? totalGasto / totalKmVal : 0;
+        const economiaTotal = alertas.length > 0 ? alertas.reduce((a, x) => a + x.economiaPotencial, 0) : placas.reduce((a, p) => a + p.economiaPotencial, 0);
+
+        const baseOpts = [...new Set(placas.map(p => p.base).filter(Boolean))].sort();
+        const modOpts = [...new Set(placas.map(p => p.modelo).filter(Boolean))].sort();
+        const alertOpts = [...new Set(placas.map(p => p.alerta).filter(Boolean))].sort();
+        const qS = Utils.normalizeStr(fui.search);
+
+        const filteredPlacas = placas.filter(p => {
+          if (fui.base && p.base !== fui.base) return false;
+          if (fui.modelo && p.modelo !== fui.modelo) return false;
+          if (fui.alerta && p.alerta !== fui.alerta) return false;
+          if (qS && !Utils.normalizeStr(`${p.placa} ${p.base} ${p.modelo} ${p.alerta}`).includes(qS)) return false;
+          return true;
+        });
+
+        let subHTML = '';
+        if (fui.subTab === 'gerencial') {
+          subHTML = `
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-5">
+              <div class="lg:col-span-8 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Evolução Mensal — Gasto Total (R$) vs Média km/l (s/ OUT)</h3>
+                <div class="chart-box"><canvas id="fuelMensalChart"></canvas></div>
+              </div>
+              <div class="lg:col-span-4 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Composição por Tipo de Combustível</h3>
+                <div class="chart-box"><canvas id="fuelTipoChart"></canvas></div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div class="lg:col-span-7 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Top 12 Bases por Gasto Total (R$) — Clique para filtrar placas</h3>
+                <div class="chart-box"><canvas id="fuelBaseChart"></canvas></div>
+              </div>
+              <div class="lg:col-span-5 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs flex flex-col">
+                <h3 class="text-sm font-bold text-[#043927] mb-3">Plano de Ação &amp; Insights Prioritários</h3>
+                <div class="space-y-2.5 overflow-y-auto max-h-[290px] text-xs">
+                  ${insights.map(ins => `
+                    <div class="p-3 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="flex items-center justify-between gap-2 mb-1">
+                        <span class="font-bold text-[#043927]">${Utils.escapeHTML(ins.frente)}</span>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold ${ins.prioridade.toUpperCase()==='ALTA'?'bg-red-50 text-[#DC2626] border border-red-200':'bg-amber-50 text-[#D97706] border border-amber-200'}">${Utils.escapeHTML(ins.prioridade)}</span>
+                      </div>
+                      <p class="text-slate-600 leading-relaxed">${Utils.escapeHTML(ins.diagnostico)}</p>
+                      ${ins.impacto ? `<div class="mt-1 text-[11px] font-bold text-[#059669]">${Utils.escapeHTML(ins.impacto)}</div>` : ''}
+                    </div>
+                  `).join('') || '<div class="text-[#6B7280] text-center py-6">Sem insights registrados na aba Resumo.</div>'}
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (fui.subTab === 'bases_modelos') {
+          subHTML = `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden mb-5 shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Análise Consolidada por Base (${bases.length}) — Clique na base para ver as placas</div>
+              <div class="overflow-x-auto max-h-[380px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">Base</th><th class="px-3 py-2.5 text-right">Veículos</th><th class="px-3 py-2.5 text-right">Abastec.</th>
+                      <th class="px-3 py-2.5 text-right">Litros Totais</th><th class="px-3 py-2.5 text-right">Gasto Total</th>
+                      <th class="px-3 py-2.5 text-right">Part. %</th><th class="px-3 py-2.5 text-right">Média km/l</th>
+                      <th class="px-3 py-2.5 text-right">Custo/km</th><th class="px-3 py-2.5 text-right">Econ. Potencial</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${bases.map(b => {
+                      const part = totalGasto > 0 ? (b.gastoTotal / totalGasto) * 100 : 0;
+                      return `<tr onclick="AppState.fuelUI.base='${Utils.escapeHTML(b.base)}'; AppState.fuelUI.subTab='placas'; App.renderCurrentPage();" class="hover:bg-[#F4F7F6] cursor-pointer">
+                        <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(b.base)}</td>
+                        <td class="px-3 py-2 text-right">${b.veiculos}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(b.abastecimentos)}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(b.litrosTotais, 0)} L</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#043927]">${Utils.formatCurrency(b.gastoTotal)}</td>
+                        <td class="px-3 py-2 text-right text-[#6B7280]">${part.toFixed(1)}%</td>
+                        <td class="px-3 py-2 text-right font-semibold">${b.mediaKml > 0 ? b.mediaKml.toFixed(2) : '—'}</td>
+                        <td class="px-3 py-2 text-right">${b.custoKm > 0 ? Utils.formatCurrency(b.custoKm) : '—'}</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#059669]">${b.economiaPotencial > 0 ? Utils.formatCurrency(b.economiaPotencial) : '—'}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-[#F4F7F6] text-xs font-bold uppercase text-[#043927]">Análise por Modelo de Veículo (${modelos.length}) — Clique no modelo para ver as placas</div>
+              <div class="overflow-x-auto max-h-[380px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">Modelo</th><th class="px-3 py-2.5 text-right">Veículos</th><th class="px-3 py-2.5 text-right">Abastec.</th>
+                      <th class="px-3 py-2.5 text-right">Litros Totais</th><th class="px-3 py-2.5 text-right">Gasto Total</th>
+                      <th class="px-3 py-2.5 text-right">Part. %</th><th class="px-3 py-2.5 text-right">KM Válidos</th><th class="px-3 py-2.5 text-right">Custo/km</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${modelos.map(m => {
+                      const part = totalGasto > 0 ? (m.gastoTotal / totalGasto) * 100 : 0;
+                      return `<tr onclick="AppState.fuelUI.modelo='${Utils.escapeHTML(m.modelo)}'; AppState.fuelUI.subTab='placas'; App.renderCurrentPage();" class="hover:bg-[#F4F7F6] cursor-pointer">
+                        <td class="px-3 py-2 font-bold text-[#043927]">${Utils.escapeHTML(m.modelo)}</td>
+                        <td class="px-3 py-2 text-right">${m.veiculos}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(m.abastecimentos)}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(m.litrosTotais, 0)} L</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#043927]">${Utils.formatCurrency(m.gastoTotal)}</td>
+                        <td class="px-3 py-2 text-right text-[#6B7280]">${part.toFixed(1)}%</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(m.kmValidos, 0)} km</td>
+                        <td class="px-3 py-2 text-right">${m.custoKm > 0 ? Utils.formatCurrency(m.custoKm) : '—'}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        } else if (fui.subTab === 'placas') {
+          subHTML = `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 mb-4 shadow-xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[11px] font-bold uppercase text-[#043927]">Filtros por Placa (${filteredPlacas.length} de ${placas.length})</span>
+                <button onclick="Pages.resetFuelFilters()" class="text-xs font-semibold text-[#065F46] hover:underline cursor-pointer">Limpar Filtros</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+                <input type="text" value="${Utils.escapeHTML(fui.search)}" oninput="Pages.setFuelUI('search', this.value)" placeholder="Pesquisar placa, base, modelo..." class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]" />
+                <select onchange="Pages.setFuelUI('base', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  <option value="">Todas as Bases</option>
+                  ${baseOpts.map(b => `<option value="${Utils.escapeHTML(b)}" ${fui.base===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}
+                </select>
+                <select onchange="Pages.setFuelUI('modelo', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  <option value="">Todos os Modelos</option>
+                  ${modOpts.map(m => `<option value="${Utils.escapeHTML(m)}" ${fui.modelo===m?'selected':''}>${Utils.escapeHTML(m)}</option>`).join('')}
+                </select>
+                <select onchange="Pages.setFuelUI('alerta', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2]">
+                  <option value="">Todos os Alertas</option>
+                  ${alertOpts.map(a => `<option value="${Utils.escapeHTML(a)}" ${fui.alerta===a?'selected':''}>${Utils.escapeHTML(a)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="overflow-x-auto max-h-[540px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">Placa</th><th class="px-3 py-2.5">Base</th><th class="px-3 py-2.5">Modelo</th>
+                      <th class="px-3 py-2.5 text-right">Abastec.</th><th class="px-3 py-2.5 text-right">Litros</th>
+                      <th class="px-3 py-2.5 text-right">Gasto Total</th><th class="px-3 py-2.5 text-right">Média Placa</th>
+                      <th class="px-3 py-2.5 text-right">Média Modelo</th><th class="px-3 py-2.5 text-right">Desvio</th>
+                      <th class="px-3 py-2.5 text-right">Econ. Potencial</th><th class="px-3 py-2.5">Alerta</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${filteredPlacas.slice(0, 350).map(p => {
+                      const dPct = p.desvioModelo !== null ? (p.desvioModelo * 100) : null;
+                      const dCls = dPct === null ? 'text-[#6B7280]' : dPct <= -10 ? 'text-[#DC2626] font-bold' : dPct >= 5 ? 'text-[#059669] font-bold' : 'text-slate-700';
+                      return `<tr onclick="UI.openVehiclePage('${p.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                        <td class="px-3 py-2 font-bold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(p.placa)}</td>
+                        <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(p.base)}</td>
+                        <td class="px-3 py-2 max-w-[160px] truncate">${Utils.escapeHTML(p.modelo)}</td>
+                        <td class="px-3 py-2 text-right">${p.abastecimentos}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(p.litrosTotais, 0)} L</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#043927]">${Utils.formatCurrency(p.gastoTotal)}</td>
+                        <td class="px-3 py-2 text-right font-semibold">${p.mediaPlaca > 0 ? p.mediaPlaca.toFixed(2) : '—'}</td>
+                        <td class="px-3 py-2 text-right text-[#6B7280]">${p.mediaModelo > 0 ? p.mediaModelo.toFixed(2) : '—'}</td>
+                        <td class="px-3 py-2 text-right ${dCls}">${dPct !== null ? (dPct > 0 ? '+' : '') + dPct.toFixed(1) + '%' : '—'}</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#059669]">${p.economiaPotencial > 0 ? Utils.formatCurrency(p.economiaPotencial) : '—'}</td>
+                        <td class="px-3 py-2 whitespace-nowrap">${p.alerta ? `<span class="px-2 py-0.5 rounded bg-amber-50 text-[#D97706] border border-amber-200 text-[10px] font-bold">${Utils.escapeHTML(p.alerta)}</span>` : '—'}</td>
+                      </tr>`;
+                    }).join('') || `<tr><td colspan="11" class="p-6 text-center text-[#6B7280]">Nenhuma placa localizada.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        } else {
+          subHTML = `
+            <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+              <div class="px-4 py-3 border-b border-[#DCE5E2] bg-red-50/60 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-bold uppercase text-[#DC2626]">Veículos Operando &gt;10% Abaixo da Média do Próprio Modelo (${alertas.length} placas)</span>
+                <span class="text-xs font-extrabold text-[#059669]">Economia Potencial Total: ${Utils.formatCurrency(economiaTotal)}</span>
+              </div>
+              <div class="overflow-x-auto max-h-[540px]">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2] sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2.5">#</th><th class="px-3 py-2.5">Placa</th><th class="px-3 py-2.5">Base</th>
+                      <th class="px-3 py-2.5">Modelo</th><th class="px-3 py-2.5 text-right">Abast. Válidos</th>
+                      <th class="px-3 py-2.5 text-right">KM Válidos</th><th class="px-3 py-2.5 text-right">Média Placa</th>
+                      <th class="px-3 py-2.5 text-right">Média Modelo</th><th class="px-3 py-2.5 text-right">Litros Excesso</th>
+                      <th class="px-3 py-2.5 text-right">Economia Potencial</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#DCE5E2]">
+                    ${alertas.map(a => `
+                      <tr onclick="UI.openVehiclePage('${a.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                        <td class="px-3 py-2 text-[#6B7280] font-semibold">${Utils.escapeHTML(a.rank)}</td>
+                        <td class="px-3 py-2 font-bold text-[#DC2626]">${Utils.escapeHTML(a.placa)}</td>
+                        <td class="px-3 py-2">${Utils.escapeHTML(a.base)}</td>
+                        <td class="px-3 py-2">${Utils.escapeHTML(a.modelo)}</td>
+                        <td class="px-3 py-2 text-right">${a.abastValidos}</td>
+                        <td class="px-3 py-2 text-right">${Utils.formatNumber(a.kmValidos, 0)} km</td>
+                        <td class="px-3 py-2 text-right font-bold text-[#DC2626]">${a.mediaPlaca.toFixed(2)}</td>
+                        <td class="px-3 py-2 text-right font-semibold text-[#043927]">${a.mediaModelo.toFixed(2)}</td>
+                        <td class="px-3 py-2 text-right font-semibold text-[#D97706]">${Utils.formatNumber(a.litrosExcesso, 1)} L</td>
+                        <td class="px-3 py-2 text-right font-extrabold text-[#059669]">${Utils.formatCurrency(a.economiaPotencial)}</td>
+                      </tr>
+                    `).join('') || `<tr><td colspan="10" class="p-6 text-center text-[#6B7280]">Sem alertas registrados.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        }
+
+        document.getElementById('mainContent').innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <h1 class="text-xl font-bold text-[#043927]">Gestão de Combustível &amp; Eficiência</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#059669] border border-emerald-200">${Utils.escapeHTML(fui.liveStatus)}</span>
+              </div>
+              <p class="text-xs text-[#6B7280] mt-0.5">${fui.lastSyncText ? Utils.escapeHTML(fui.lastSyncText) : 'Custos: 100% da base | Eficiência (km/l): sem registros OUT'}</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="Pages.syncFuelRepoNow()" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#065F46] hover:bg-[#043927] text-white transition cursor-pointer">Sincronizar Repositório</button>
+              <button onclick="FuelImporter.triggerUpload()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#043927] hover:bg-[#065F46] text-white transition cursor-pointer">Importar Combustível (.xlsx)</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 mb-5">
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#043927] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Gasto Total</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-[#043927] mt-1">${Utils.formatCurrency(totalGasto)}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${Utils.formatNumber(totalAbast)} abastecimentos</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#0F4C5C] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Litros Abastecidos</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-[#0F4C5C] mt-1">${Utils.formatNumber(totalLitros, 0)} L</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${placas.length} placas ativas</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#10B981] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Média Geral (s/ OUT)</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-[#059669] mt-1">${mediaGeralKml > 0 ? mediaGeralKml.toFixed(2) + ' km/l' : '—'}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${Utils.formatNumber(totalKmVal, 0)} km válidos</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#D97706] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Preço Médio / Litro</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-[#D97706] mt-1">${Utils.formatCurrency(precoMedioL)}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">Custo/km: ${custoMedioKm > 0 ? Utils.formatCurrency(custoMedioKm) : '—'}</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#DCE5E2] border-t-2 border-t-[#DC2626] p-4 shadow-xs">
+              <div class="text-[11px] font-semibold text-[#6B7280] uppercase">Economia Potencial</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-[#DC2626] mt-1">${Utils.formatCurrency(economiaTotal)}</div>
+              <div class="text-[11px] text-[#6B7280] mt-1">${alertas.length} placas &gt;10% abaixo</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 mb-5 text-xs">
+            <button onclick="Pages.setFuelUI('subTab', 'gerencial')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${fui.subTab==='gerencial'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Visão Gerencial &amp; Evolução</button>
+            <button onclick="Pages.setFuelUI('subTab', 'bases_modelos')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${fui.subTab==='bases_modelos'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Por Base &amp; Modelo</button>
+            <button onclick="Pages.setFuelUI('subTab', 'placas')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${fui.subTab==='placas'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Análise por Placa (${placas.length})</button>
+            <button onclick="Pages.setFuelUI('subTab', 'alertas')" class="px-3.5 py-2 rounded-lg font-bold cursor-pointer ${fui.subTab==='alertas'?'bg-[#043927] text-white':'bg-white text-slate-700 border border-[#DCE5E2]'}">Alertas &amp; Economia (${alertas.length})</button>
+          </div>
+
+          ${subHTML}
+        `;
+
+        if (fui.subTab === 'gerencial') {
+          ChartManager.render('fuelMensalChart', {
+            type: 'bar',
+            data: {
+              labels: mensal.map(m => m.mes),
+              datasets: [
+                { type: 'bar', label: 'Gasto Total (R$)', data: mensal.map(m => Number(m.gastoTotal.toFixed(2))), backgroundColor: '#043927', borderRadius: 4, yAxisID: 'y' },
+                { type: 'line', label: 'Média km/l (s/ OUT)', data: mensal.map(m => m.mediaKml > 0 ? Number(m.mediaKml.toFixed(2)) : null), borderColor: '#10B981', backgroundColor: '#10B981', tension: 0.3, pointRadius: 4, yAxisID: 'y1' }
+              ]
+            },
+            options: {
+              responsive: true, maintainAspectRatio: false,
+              scales: {
+                y: { position: 'left', ticks: { callback: v => 'R$ ' + (v >= 1e6 ? (v/1e6).toFixed(1)+'M' : (v/1e3).toFixed(0)+'k') } },
+                y1: { position: 'right', grid: { drawOnChartArea: false }, ticks: { callback: v => v + ' km/l' } }
+              }
+            }
+          });
+
+          ChartManager.render('fuelTipoChart', {
+            type: 'doughnut',
+            data: {
+              labels: combustiveis.map(c => c.tipo),
+              datasets: [{ data: combustiveis.map(c => Number(c.gastoTotal.toFixed(2))), backgroundColor: ['#043927', '#10B981', '#D97706', '#0F4C5C', '#64748B'], borderColor: '#FFFFFF', borderWidth: 2 }]
+            },
+            options: {
+              responsive: true, maintainAspectRatio: false, cutout: '62%',
+              plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+              }
+            }
+          });
+
+          const topBases = bases.slice(0, 12);
+          ChartManager.render('fuelBaseChart', {
+            type: 'bar',
+            data: {
+              labels: topBases.map(b => b.base),
+              datasets: [{ label: 'Gasto Total (R$)', data: topBases.map(b => Number(b.gastoTotal.toFixed(2))), backgroundColor: '#065F46', borderRadius: 4 }]
+            },
+            options: {
+              indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+              },
+              scales: { x: { ticks: { callback: v => 'R$ ' + (v >= 1e6 ? (v/1e6).toFixed(1)+'M' : (v/1e3).toFixed(0)+'k') } } },
+              onClick: (_, els) => {
+                if (els.length > 0) {
+                  const bName = topBases[els[0].index]?.base;
+                  if (bName) { AppState.fuelUI.base = bName; AppState.fuelUI.subTab = 'placas'; App.renderCurrentPage(); }
+                }
+              }
+            }
+          });
+        }
+      },
+
       // 10. CONFIGURAÇÕES & BACKUP
       renderConfiguracoes() {
         const s = AppState.settings;
@@ -8832,6 +9567,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.slaAlertsLog = await repo.getAll('slaAlertsLog');
         AppState.checklists = await repo.getAll('checklists');
         AppState.checklistInconformidades = await repo.getAll('checklistInconformidades');
+        const fuelArr = await repo.getAll('fuelData');
+        AppState.fuelData = fuelArr.find(x => x.key === 'main') || fuelArr[0] || null;
 
         const saved = await repo.getAll('settings');
         const mainSet = saved.find(s => s.key === 'main');
@@ -8873,6 +9610,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           chkBadge.textContent = chkCount;
           chkBadge.classList.toggle('hidden', chkCount === 0);
         }
+        const fuelBadge = document.getElementById('sidebarFuelBadge');
+        if (fuelBadge) {
+          const fc = AppState.fuelData?.placas?.length || 0;
+          fuelBadge.textContent = fc;
+          fuelBadge.classList.toggle('hidden', fc === 0);
+        }
 
         const lastImp = [...AppState.imports].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))[0];
         document.getElementById('lastImportText').textContent = lastImp ? `${Utils.formatDateTimeBR(lastImp.timestamp)}` : 'Nenhuma base importada';
@@ -8898,7 +9641,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
       renderCurrentPage() {
         ChartManager.destroyAll();
-        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes' && AppState.currentPage !== 'financeiro' && AppState.currentPage !== 'checklists') {
+        if (AppState.vehicles.length === 0 && AppState.currentPage !== 'configuracoes' && AppState.currentPage !== 'financeiro' && AppState.currentPage !== 'checklists' && AppState.currentPage !== 'combustivel') {
           document.getElementById('mainContent').innerHTML = Pages.renderWelcomeEmpty();
           this.bindDropZone();
           lucide.createIcons();
@@ -8909,6 +9652,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           case 'dashboard': Pages.renderDashboard(st); break;
           case 'historicoData': Pages.renderHistoricoData(); break;
           case 'checklists': Pages.renderChecklists(st); break;
+          case 'combustivel': Pages.renderCombustivel(st); break;
           case 'disponibilidade': Pages.renderDisponibilidade(st); break;
           case 'bases': Pages.renderBases(st); break;
           case 'manutencao': Pages.renderManutencao(st); break;
@@ -9024,6 +9768,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         document.getElementById('excelFileInput').addEventListener('change', e => { if (e.target.files[0]) Importer.handleFile(e.target.files[0]); });
         document.getElementById('financeFileInput').addEventListener('change', e => { if (e.target.files[0]) FinanceImporter.handleManualFile(e.target.files[0]); });
         document.getElementById('checklistFileInput').addEventListener('change', e => { if (e.target.files[0]) ChecklistImporter.handleManualFile(e.target.files[0]); });
+        document.getElementById('fuelFileInput').addEventListener('change', e => { if (e.target.files[0]) FuelImporter.handleManualFile(e.target.files[0]); });
         document.getElementById('backupFileInput').addEventListener('change', async e => {
           const file = e.target.files[0];
           if (!file) return;
