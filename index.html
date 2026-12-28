@@ -3701,15 +3701,21 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const { buf, fname } = found;
         const sig = Utils.computeBufferSignature(buf, fname);
-        const prevSig = localStorage.getItem('deluna_fuel_repo_sig') || '';
-        if (checkUpdates && AppState.fuelData && AppState.fuelData.placas?.length > 0 && sig === prevSig) {
+        const prevSig = localStorage.getItem('deluna_fuel_repo_sig_v2') || '';
+        const hasValidParsedFuel = !!(
+          AppState.fuelData &&
+          AppState.fuelData.parserVersion === 2 &&
+          AppState.fuelData.placas?.length > 0 &&
+          (AppState.fuelData.combustiveis || []).some(c => c.gastoTotal > 0)
+        );
+        if (checkUpdates && hasValidParsedFuel && sig === prevSig) {
           AppState.fuelUI.liveStatus = 'Repositório Sincronizado';
           return true;
         }
 
         const ok = await this.processBuffer(buf, fname, { silent: true, sourceLabel: 'Repositório' });
         if (ok) {
-          localStorage.setItem('deluna_fuel_repo_sig', sig);
+          localStorage.setItem('deluna_fuel_repo_sig_v2', sig);
           localStorage.setItem('deluna_fuel_repo_xlsx_path', fname);
           UI.toast(`Relatório de Combustível "${fname}" atualizado automaticamente!`, 'success');
           return true;
@@ -3752,10 +3758,15 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           return false;
         }
 
-        const findHeaderRow = (matrix, needle) => {
-          for (let i = 0; i < Math.min(25, matrix.length); i++) {
-            const line = (matrix[i] || []).map(c => Utils.normalizeStr(c)).join(' ');
-            if (line.includes(needle)) return i;
+        const findHeaderRow = (matrix, matcher) => {
+          for (let i = 0; i < matrix.length; i++) {
+            const row = matrix[i] || [];
+            const line = row.map(c => Utils.normalizeStr(c)).join(' ');
+            if (typeof matcher === 'function') {
+              if (matcher(row, line)) return i;
+            } else if (line.includes(matcher)) {
+              return i;
+            }
           }
           return -1;
         };
@@ -3764,7 +3775,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const bases = [];
         if (shBase) {
           const mat = XLSX.utils.sheet_to_json(shBase, { header: 1, defval: '' });
-          const hr = findHeaderRow(mat, 'ranking custo');
+          const hr = findHeaderRow(mat, (row, line) => line.includes('ranking custo') && line.includes('gasto total'));
           if (hr !== -1) {
             for (let r = hr + 1; r < mat.length; r++) {
               const row = mat[r];
@@ -3798,7 +3809,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const modelos = [];
         if (shModelo) {
           const mat = XLSX.utils.sheet_to_json(shModelo, { header: 1, defval: '' });
-          const hr = findHeaderRow(mat, 'modelo (carro)');
+          const hr = findHeaderRow(mat, (row, line) => line.includes('modelo (carro)') && line.includes('gasto total'));
           if (hr !== -1) {
             for (let r = hr + 1; r < mat.length; r++) {
               const row = mat[r];
@@ -3829,7 +3840,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const placas = [];
         if (shPlaca) {
           const mat = XLSX.utils.sheet_to_json(shPlaca, { header: 1, defval: '' });
-          const hr = findHeaderRow(mat, 'base principal');
+          const hr = findHeaderRow(mat, (row, line) => Utils.normalizeStr(row[0]) === 'placa' && line.includes('base principal'));
           if (hr !== -1) {
             for (let r = hr + 1; r < mat.length; r++) {
               const row = mat[r];
@@ -3865,7 +3876,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const mensal = [];
         if (shTemp) {
           const mat = XLSX.utils.sheet_to_json(shTemp, { header: 1, defval: '' });
-          const hr = findHeaderRow(mat, 'veiculos ativos');
+          const hr = findHeaderRow(mat, (row, line) => Utils.normalizeStr(row[0]) === 'mes' && line.includes('veiculos ativos'));
           if (hr !== -1) {
             for (let r = hr + 1; r < mat.length; r++) {
               const row = mat[r];
@@ -3895,14 +3906,18 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const insights = [];
         if (shResumo) {
           const mat = XLSX.utils.sheet_to_json(shResumo, { header: 1, defval: '' });
-          const hrC = findHeaderRow(mat, 'tipo de combustivel');
+          const hrC = findHeaderRow(mat, (row, line) =>
+            Utils.normalizeStr(row[0]) === 'tipo de combustivel' ||
+            (line.includes('tipo de combustivel') && line.includes('litros totais'))
+          );
           if (hrC !== -1) {
             for (let r = hrC + 1; r < mat.length; r++) {
-              const row = mat[r];
+              const row = mat[r] || [];
               const tipo = String(row[0] || '').trim();
               if (!tipo || Utils.normalizeStr(tipo).startsWith('total')) break;
               const gasto = this.num(row[3]);
               const litros = this.num(row[2]);
+              if (gasto <= 0 && litros <= 0) continue;
               combustiveis.push({
                 tipo,
                 abastecimentos: Math.round(this.num(row[1])),
@@ -3913,18 +3928,22 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               });
             }
           }
-          const hrI = findHeaderRow(mat, 'frente de atuacao');
+          const hrI = findHeaderRow(mat, (row, line) =>
+            Utils.normalizeStr(row[0]) === 'prioridade' && line.includes('frente de atuacao')
+          );
           if (hrI !== -1) {
             for (let r = hrI + 1; r < mat.length; r++) {
-              const row = mat[r];
+              const row = mat[r] || [];
               const prio = String(row[0] || '').trim();
               const frente = String(row[1] || '').trim();
+              if (!prio && !frente) break;
               if (!prio || !frente) continue;
+              const impactoVal = row.slice(3).map(v => String(v || '').trim()).find(Boolean) || '';
               insights.push({
                 prioridade: prio,
                 frente,
                 diagnostico: String(row[2] || '').trim(),
-                impacto: String(row[3] || '').trim()
+                impacto: impactoVal
               });
             }
           }
@@ -3934,12 +3953,12 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         const alertas = [];
         if (shAlertas) {
           const mat = XLSX.utils.sheet_to_json(shAlertas, { header: 1, defval: '' });
-          const hrA = findHeaderRow(mat, 'litros excesso');
+          const hrA = findHeaderRow(mat, (row, line) => Utils.normalizeStr(row[1]) === 'placa' && line.includes('litros excesso'));
           if (hrA !== -1) {
             for (let r = hrA + 1; r < mat.length; r++) {
               const row = mat[r];
               const placa = Utils.normalizePlate(row[1]);
-              if (!placa || Utils.normalizeStr(String(row[0] || '')).startsWith('total')) break;
+              if (!placa || Utils.normalizeStr(placa).startsWith('total') || Utils.normalizeStr(String(row[0] || '')).startsWith('total')) break;
               alertas.push({
                 rank: String(row[0] || '').trim(),
                 placa,
@@ -3959,6 +3978,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
         const payload = {
           key: 'main',
+          parserVersion: 2,
           fileName,
           syncedAt: new Date().toISOString(),
           bases,
@@ -7913,7 +7933,9 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               </div>
               <div class="lg:col-span-4 bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs">
                 <h3 class="text-sm font-bold text-[#043927] mb-3">Composição por Tipo de Combustível</h3>
-                <div class="chart-box"><canvas id="fuelTipoChart"></canvas></div>
+                ${combustiveis.length > 0
+                  ? '<div class="chart-box"><canvas id="fuelTipoChart"></canvas></div>'
+                  : '<div class="text-xs text-[#6B7280] text-center py-12">Sem dados por tipo de combustível.</div>'}
               </div>
             </div>
 
@@ -8174,20 +8196,33 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             }
           });
 
+          if (combustiveis.length > 0) {
+          const combTotalVal = combustiveis.reduce((a, c) => a + (c.gastoTotal || 0), 0);
           ChartManager.render('fuelTipoChart', {
             type: 'doughnut',
             data: {
-              labels: combustiveis.map(c => c.tipo),
+              labels: combustiveis.map(c => `${c.tipo} (${combTotalVal > 0 ? ((c.gastoTotal / combTotalVal) * 100).toFixed(1).replace('.', ',') : '0,0'}%)`),
               datasets: [{ data: combustiveis.map(c => Number(c.gastoTotal.toFixed(2))), backgroundColor: ['#043927', '#10B981', '#D97706', '#0F4C5C', '#64748B'], borderColor: '#FFFFFF', borderWidth: 2 }]
             },
             options: {
               responsive: true, maintainAspectRatio: false, cutout: '62%',
               plugins: {
                 legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
-                tooltip: { callbacks: { label: ctx => ' ' + Utils.formatCurrency(ctx.raw) } }
+                tooltip: {
+                  callbacks: {
+                    label: ctx => {
+                      const item = combustiveis[ctx.dataIndex];
+                      const pct = combTotalVal > 0 ? ((ctx.raw / combTotalVal) * 100).toFixed(1).replace('.', ',') : '0,0';
+                      const pMed = item && item.precoMedio > 0 ? ` • ${Utils.formatCurrency(item.precoMedio)}/L` : '';
+                      return ` ${item?.tipo || ''}: ${Utils.formatCurrency(ctx.raw)} (${pct}%)${pMed}`;
+                    }
+                  }
+                }
               }
             }
           });
+
+          }
 
           const topBases = bases.slice(0, 12);
           ChartManager.render('fuelBaseChart', {
