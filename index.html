@@ -1048,6 +1048,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         dateFrom: '',
         dateTo: '',
         grupo: '',
+        zona: '',
         search: '',
         liveStatus: 'Aguardando Planilha',
         lastSyncText: ''
@@ -3617,7 +3618,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               observacao: String(get('observacao') || '').trim(),
               fotoLink: String(get('fotolink', 'foto') || '').trim(),
               planoAcao: String(get('planodeacao') || '').trim(),
-              grupoServico: String(get('grupodeservico', 'grupo') || 'Outros').trim() || 'Outros'
+              grupoServico: String(get('grupodeservico', 'grupo') || 'Outros').trim() || 'Outros',
+              zona: String(get('zona', 'zonadoveiculo', 'areadoveiculo', 'area') || '').trim()
             });
           });
         }
@@ -6849,7 +6851,34 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.checklistUI.dateFrom = '';
         AppState.checklistUI.dateTo = '';
         AppState.checklistUI.grupo = '';
+        AppState.checklistUI.zona = '';
         AppState.checklistUI.search = '';
+        App.renderCurrentPage();
+      },
+      classifyChecklistZone(inc) {
+        if (!inc) return null;
+        const rawZona = Utils.normalizeStr(inc.zona || '');
+        if (rawZona) {
+          if (rawZona.includes('frente') || rawZona.includes('dianteir')) return 'Frente';
+          if (rawZona.includes('direit')) return 'Lado Direito';
+          if (rawZona.includes('esquerd')) return 'Lado Esquerdo';
+          if (rawZona.includes('painel')) return 'Painel';
+          if (rawZona.includes('intern') || rawZona.includes('cabin')) return 'Interno';
+          if (rawZona.includes('teto')) return 'Teto';
+        }
+        const txt = Utils.normalizeStr(`${inc.item || ''} ${inc.observacao || ''} ${inc.grupoServico || ''}`);
+        if (!txt) return null;
+        if (/(teto|capota|defletor|climatizador|infiltracao no bau)/.test(txt)) return 'Teto';
+        if (/(lado direito|lateral direita|porta direita|retrovisor direito|farol direito|lanterna direita|roda direita|pneu.*direit|lado passageiro|ld)/.test(txt)) return 'Lado Direito';
+        if (/(lado esquerdo|lateral esquerda|porta esquerda|retrovisor esquerdo|farol esquerdo|lanterna esquerda|roda esquerda|pneu.*esquerd|lado motorista|le)/.test(txt)) return 'Lado Esquerdo';
+        if (/(frente|dianteir\w*|para-?choque dianteiro|para-?brisa|farol|farois|capo|grade dianteira|palheta|limpador)/.test(txt)) return 'Frente';
+        if (/(painel|velocimetro|odometro|tacografo|luz de anomalia|luz de injecao|luz no painel|computador de bordo|buzina|ar condicionado|instrumento)/.test(txt)) return 'Painel';
+        if (/(intern\w*|cabine|banco|cinto|tapete|forro|higieniz\w*|assoalho|extintor|triangulo|macaco|chave de roda|estepe)/.test(txt)) return 'Interno';
+        return null;
+      },
+      filterChecklistByZone(zoneName) {
+        AppState.checklistUI.zona = zoneName;
+        AppState.checklistUI.subTab = 'inconformidades';
         App.renderCurrentPage();
       },
       async syncChecklistRepoNow() {
@@ -6923,7 +6952,7 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         });
 
         const qSearch = Utils.normalizeStr(cui.search);
-        const filteredInc = allInc.filter(i => {
+        const baseFilteredInc = allInc.filter(i => {
           if (cui.base && i.base !== cui.base) return false;
           if (cui.embarcador && i.embarcador !== cui.embarcador) return false;
           if (cui.contexto && i.contexto !== cui.contexto) return false;
@@ -6933,6 +6962,28 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           if (qSearch && !Utils.normalizeStr(`${i.placa} ${i.item} ${i.observacao} ${i.grupoServico} ${i.base} ${i.preenchidoPor}`).includes(qSearch)) return false;
           return true;
         });
+
+        const ZONAS_ORDEM = ['Frente', 'Lado Direito', 'Lado Esquerdo', 'Painel', 'Interno', 'Teto'];
+        const ZONA_CORES = ['#043927', '#0B5D44', '#1F7A5A', '#4D9078', '#7A8282', '#B8C0C0'];
+        const zoneCounts = { 'Frente': 0, 'Lado Direito': 0, 'Lado Esquerdo': 0, 'Painel': 0, 'Interno': 0, 'Teto': 0 };
+        baseFilteredInc.forEach(i => {
+          const z = this.classifyChecklistZone(i);
+          if (z && zoneCounts[z] !== undefined) zoneCounts[z]++;
+        });
+        const total6Zonas = Object.values(zoneCounts).reduce((a, b) => a + b, 0);
+        const totalIncGeral = baseFilteredInc.length;
+        const pct6ZonasSobreTotal = totalIncGeral > 0 ? (total6Zonas / totalIncGeral) * 100 : 0;
+        const zoneRows = ZONAS_ORDEM.map((z, idx) => ({
+          zona: z,
+          count: zoneCounts[z],
+          pct6: total6Zonas > 0 ? (zoneCounts[z] / total6Zonas) * 100 : 0,
+          pctTotal: totalIncGeral > 0 ? (zoneCounts[z] / totalIncGeral) * 100 : 0,
+          color: ZONA_CORES[idx]
+        })).sort((a, b) => b.count - a.count);
+
+        const filteredInc = cui.zona
+          ? baseFilteredInc.filter(i => this.classifyChecklistZone(i) === cui.zona)
+          : baseFilteredInc;
 
         const activeFleetPool = AppState.vehicles.filter(v => v.ativoNaBase !== false && (!cui.base || v.unidadeOperacional === cui.base) && (!cui.embarcador || v.embarcador === cui.embarcador));
         const uniquePlatesChk = new Set(filteredChk.map(c => c.placa).filter(p => p && p !== '—'));
@@ -7002,6 +7053,75 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
                           <td class="px-3 py-2 text-right font-bold ${b.pct >= 80 ? 'text-[#059669]' : 'text-[#D97706]'}">${b.pct.toFixed(1)}%</td>
                         </tr>`).join('')}
                     </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- SEGREGAÇÃO DE INCONFORMIDADES POR ZONA DO VEÍCULO (GRÁFICOS + TABELA DINÂMICA) -->
+            <div class="bg-white rounded-xl border border-[#DCE5E2] p-5 mt-5 shadow-xs">
+              <div class="text-center mb-5">
+                <h2 class="text-base sm:text-lg font-bold text-[#043927]">DeLuna — Segregação de Inconformidades por Zona do Veículo</h2>
+                <p class="text-xs text-[#6B7280] mt-0.5">
+                  Base: <strong>${Utils.formatNumber(filteredChk.length)}</strong> checklists |
+                  <strong>${Utils.formatNumber(total6Zonas)}</strong> apontamentos nas 6 áreas segregadas
+                  (<strong>${pct6ZonasSobreTotal.toFixed(1).replace('.', ',')}%</strong> do total de ${Utils.formatNumber(totalIncGeral)} inconformidades) • Clique em uma zona para filtrar
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-6 items-center">
+                <div class="lg:col-span-7 bg-[#F4F7F6]/60 rounded-xl border border-[#DCE5E2] p-4">
+                  <h3 class="text-sm font-bold text-[#043927] text-center mb-3">Distribuição de Inconformidades por Área do Veículo (%)</h3>
+                  <div class="chart-box-sm"><canvas id="chkZoneBarChart"></canvas></div>
+                </div>
+                <div class="lg:col-span-5 bg-[#F4F7F6]/60 rounded-xl border border-[#DCE5E2] p-4">
+                  <h3 class="text-sm font-bold text-[#043927] text-center mb-3">Composição Percentual (${Utils.formatNumber(total6Zonas)} Apontamentos)</h3>
+                  <div class="relative chart-box-sm flex items-center justify-center">
+                    <canvas id="chkZoneDonutChart"></canvas>
+                    <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
+                      <span class="text-2xl font-extrabold text-[#043927] leading-none">${Utils.formatNumber(total6Zonas)}</span>
+                      <span class="text-[10px] text-[#6B7280] mt-0.5 text-center leading-tight">apontamentos<br/>nas 6 áreas</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="border border-[#DCE5E2] rounded-xl overflow-hidden">
+                <div class="px-4 py-3 bg-[#F4F7F6] border-b border-[#DCE5E2] flex items-center justify-between">
+                  <h3 class="text-sm font-bold text-[#043927]">Detalhamento por Zona do Veículo (Dinâmico)</h3>
+                  <span class="text-[11px] text-[#6B7280]">Clique na linha para ver os apontamentos</span>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-[#043927] text-white">
+                      <tr>
+                        <th class="px-4 py-2.5">ZONA DO VEÍCULO</th>
+                        <th class="px-4 py-2.5 text-center">APONTAMENTOS</th>
+                        <th class="px-4 py-2.5 text-center">% NAS 6 ZONAS</th>
+                        <th class="px-4 py-2.5 text-center">% DO TOTAL INC.</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#DCE5E2]">
+                      ${zoneRows.map(z => `
+                        <tr onclick="Pages.filterChecklistByZone('${z.zona}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                          <td class="px-4 py-2.5 font-bold text-slate-800 flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color:${z.color}"></span>
+                            <span>${z.zona}</span>
+                          </td>
+                          <td class="px-4 py-2.5 text-center font-semibold text-slate-700">${Utils.formatNumber(z.count)}</td>
+                          <td class="px-4 py-2.5 text-center font-extrabold text-[#043927]">${z.pct6.toFixed(1).replace('.', ',')}%</td>
+                          <td class="px-4 py-2.5 text-center text-[#6B7280]">${z.pctTotal.toFixed(1).replace('.', ',')}%</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                    <tfoot class="bg-[#E9EFED] font-extrabold text-[#043927] border-t-2 border-[#043927]/20">
+                      <tr>
+                        <td class="px-4 py-2.5">TOTAL (6 ZONAS)</td>
+                        <td class="px-4 py-2.5 text-center">${Utils.formatNumber(total6Zonas)}</td>
+                        <td class="px-4 py-2.5 text-center">${total6Zonas > 0 ? '100,0%' : '0,0%'}</td>
+                        <td class="px-4 py-2.5 text-center">${pct6ZonasSobreTotal.toFixed(1).replace('.', ',')}%</td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               </div>
@@ -7103,6 +7223,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
               <select onchange="Pages.setChecklistUI('grupo', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold">
                 <option value="">Todos os Grupos de Serviço</option>
                 ${grpOpt.map(g => `<option value="${Utils.escapeHTML(g)}" ${cui.grupo===g?'selected':''}>${Utils.escapeHTML(g)}</option>`).join('')}
+              </select>
+              <select onchange="Pages.setChecklistUI('zona', this.value)" class="px-3 py-2 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[#043927]">
+                <option value="">Todas as Zonas do Veículo</option>
+                ${ZONAS_ORDEM.map(z => `<option value="${z}" ${cui.zona===z?'selected':''}>Zona: ${z}</option>`).join('')}
               </select>
               <span class="text-[#6B7280] font-semibold">${filteredInc.length} apontamento(s)</span>
             </div>
@@ -7241,7 +7365,91 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
           ChartManager.render('chkGroupIncChart', {
             type: 'bar',
             data: { labels: grpSorted.slice(0, 8).map(x => x[0]), datasets: [{ label: 'Apontamentos', data: grpSorted.slice(0, 8).map(x => x[1]), backgroundColor: '#D97706', borderRadius: 4 }] },
-            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            options: {
+              indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+              onClick: (_, els) => {
+                if (els.length > 0) {
+                  const g = grpSorted[els[0].index]?.[0];
+                  if (g) { AppState.checklistUI.grupo = g; AppState.checklistUI.subTab = 'inconformidades'; App.renderCurrentPage(); }
+                }
+              }
+            }
+          });
+
+          ChartManager.render('chkZoneBarChart', {
+            type: 'bar',
+            data: {
+              labels: zoneRows.map(z => z.zona),
+              datasets: [{
+                label: 'Participação %',
+                data: zoneRows.map(z => Number(z.pct6.toFixed(1))),
+                backgroundColor: zoneRows.map(z => z.color),
+                borderRadius: 4
+              }]
+            },
+            options: {
+              indexAxis: 'y',
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  callbacks: {
+                    label: (ctx) => {
+                      const zr = zoneRows[ctx.dataIndex];
+                      return ` ${zr.pct6.toFixed(1).replace('.', ',')}% (${zr.count} itens) — ${zr.pctTotal.toFixed(1).replace('.', ',')}% do total`;
+                    }
+                  }
+                }
+              },
+              scales: {
+                x: {
+                  max: Math.min(100, Math.ceil((Math.max(...zoneRows.map(z => z.pct6), 10) + 6) / 5) * 5),
+                  ticks: { callback: v => v + '%' }
+                }
+              },
+              onClick: (_, els) => {
+                if (els.length > 0) {
+                  const z = zoneRows[els[0].index]?.zona;
+                  if (z) Pages.filterChecklistByZone(z);
+                }
+              }
+            }
+          });
+
+          ChartManager.render('chkZoneDonutChart', {
+            type: 'doughnut',
+            data: {
+              labels: zoneRows.map(z => `${z.zona}: ${z.pct6.toFixed(1).replace('.', ',')}% (${z.count})`),
+              datasets: [{
+                data: zoneRows.map(z => z.count),
+                backgroundColor: zoneRows.map(z => z.color),
+                borderColor: '#FFFFFF',
+                borderWidth: 2
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              cutout: '62%',
+              plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                tooltip: {
+                  callbacks: {
+                    label: (ctx) => {
+                      const zr = zoneRows[ctx.dataIndex];
+                      return ` ${zr.zona}: ${zr.pct6.toFixed(1).replace('.', ',')}% (${zr.count} itens)`;
+                    }
+                  }
+                }
+              },
+              onClick: (_, els) => {
+                if (els.length > 0) {
+                  const z = zoneRows[els[0].index]?.zona;
+                  if (z) Pages.filterChecklistByZone(z);
+                }
+              }
+            }
           });
         } else if (cui.subTab === 'contextos') {
           const ctxByBase = {};
