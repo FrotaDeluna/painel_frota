@@ -1085,7 +1085,10 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         statusOS: '',
         statusOrc: '',
         releaseBucket: '',
-        search: ''
+        search: '',
+        movDate: '',
+        movType: '',
+        movLayout: 'por_dia'
       },
       checklistUI: {
         subTab: 'gerencial',
@@ -6337,6 +6340,8 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         mui.statusOrc = '';
         mui.releaseBucket = '';
         mui.search = '';
+        mui.movDate = '';
+        mui.movType = '';
         AppState.filters.base = '';
         AppState.filters.embarcador = '';
         AppState.filters.modelo = '';
@@ -6344,6 +6349,168 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         AppState.filters.statusFrota = '';
         AppState.filters.tipoManutencao = '';
         App.renderCurrentPage();
+      },
+
+      computeMaintDailyMovements(enrichOS, matchesBaseFilters) {
+        const snaps = AppState.dailyMaintSnapshots || [];
+        const dates = [...new Set(snaps.map(s => s.refDate).filter(Boolean))].sort();
+        const openByDate = {};
+        const closedByDate = {};
+
+        dates.forEach(d => {
+          openByDate[d] = {};
+          closedByDate[d] = {};
+        });
+
+        snaps.forEach(raw => {
+          if (!raw.refDate || !raw.placa) return;
+          const o = enrichOS(raw);
+          const pl = o.placa;
+          if (o._isOpen) {
+            if (!openByDate[raw.refDate][pl]) openByDate[raw.refDate][pl] = [];
+            openByDate[raw.refDate][pl].push(o);
+          } else {
+            closedByDate[raw.refDate][pl] = o;
+          }
+        });
+
+        const pickPrimary = (list, refD) => {
+          if (!list || list.length === 0) return null;
+          if (list.length === 1) return list[0];
+          const sin = list.filter(x => x._isSinistro);
+          const pool = sin.length > 0 ? sin : list;
+          return [...pool].sort((a, b) => (Analytics.getDiasOficina(b, refD) ?? -1) - (Analytics.getDiasOficina(a, refD) ?? -1))[0];
+        };
+
+        const openPrimaryByDate = {};
+        dates.forEach(d => {
+          openPrimaryByDate[d] = {};
+          Object.entries(openByDate[d]).forEach(([pl, arr]) => {
+            openPrimaryByDate[d][pl] = pickPrimary(arr, d);
+          });
+        });
+
+        const daysAsc = [];
+        const flatRows = [];
+        let totalEntradas = 0;
+        let totalSaidas = 0;
+
+        for (let i = 1; i < dates.length; i++) {
+          const prevDate = dates[i - 1];
+          const currDate = dates[i];
+          const prevMap = openPrimaryByDate[prevDate] || {};
+          const currMap = openPrimaryByDate[currDate] || {};
+          const closedCurr = closedByDate[currDate] || {};
+
+          const entradas = [];
+          const saidas = [];
+
+          // Placas que passaram a constar em aberto em currDate (não estavam em prevDate)
+          Object.keys(currMap).sort().forEach(pl => {
+            if (!prevMap[pl]) {
+              const o = currMap[pl];
+              if (!matchesBaseFilters || matchesBaseFilters(o)) {
+                const rec = {
+                  date: currDate,
+                  prevDate,
+                  mov: 'entrada',
+                  placa: pl,
+                  base: o._base,
+                  modelo: o._modelo,
+                  tipo: o._isSinistro ? 'Sinistro' : o._tipo,
+                  isSinistro: o._isSinistro,
+                  oficina: o._oficina,
+                  problema: o.problema || '—',
+                  os: o.os,
+                  status: o._status,
+                  entrada: o.entrada,
+                  previsaoSaida: o.previsaoSaida,
+                  saidaReal: o.saidaReal,
+                  dias: Analytics.getDiasOficina(o, currDate)
+                };
+                entradas.push(rec);
+                flatRows.push(rec);
+              }
+            }
+          });
+
+          // Placas que estavam em aberto em prevDate e não estão mais em aberto em currDate
+          Object.keys(prevMap).sort().forEach(pl => {
+            if (!currMap[pl]) {
+              const o = prevMap[pl];
+              if (!matchesBaseFilters || matchesBaseFilters(o)) {
+                const closedInfo = closedCurr[pl];
+                const rec = {
+                  date: currDate,
+                  prevDate,
+                  mov: 'saida',
+                  placa: pl,
+                  base: o._base,
+                  modelo: o._modelo,
+                  tipo: o._isSinistro ? 'Sinistro' : o._tipo,
+                  isSinistro: o._isSinistro,
+                  oficina: o._oficina,
+                  problema: o.problema || '—',
+                  os: o.os,
+                  status: closedInfo?._status || 'Liberado / Saiu da Oficina',
+                  entrada: o.entrada,
+                  previsaoSaida: o.previsaoSaida,
+                  saidaReal: closedInfo?.saidaReal || currDate,
+                  dias: Analytics.getDiasOficina(o, prevDate)
+                };
+                saidas.push(rec);
+                flatRows.push(rec);
+              }
+            }
+          });
+
+          const openCountDay = Object.values(currMap).filter(o => !matchesBaseFilters || matchesBaseFilters(o)).length;
+          totalEntradas += entradas.length;
+          totalSaidas += saidas.length;
+
+          daysAsc.push({
+            date: currDate,
+            prevDate,
+            entradas,
+            saidas,
+            saldo: entradas.length - saidas.length,
+            openCountDay
+          });
+        }
+
+        const firstDate = dates[0] || '';
+        const firstDayOpenCount = firstDate
+          ? Object.values(openPrimaryByDate[firstDate] || {}).filter(o => !matchesBaseFilters || matchesBaseFilters(o)).length
+          : 0;
+
+        return {
+          hasEnoughDates: dates.length >= 2,
+          firstDate,
+          firstDayOpenCount,
+          allSnapDates: dates,
+          daysAsc,
+          daysDesc: [...daysAsc].reverse(),
+          flatRows: [...flatRows].sort((a, b) => b.date.localeCompare(a.date) || a.mov.localeCompare(b.mov) || a.base.localeCompare(b.base) || a.placa.localeCompare(b.placa)),
+          totalEntradas,
+          totalSaidas,
+          saldoLiquido: totalEntradas - totalSaidas
+        };
+      },
+
+      exportMaintDailyMovementsCSV() {
+        const list = this._lastMaintDailyMovRows || [];
+        if (list.length === 0) return UI.toast('Não há entradas ou saídas para exportar nos filtros atuais.', 'error');
+        let csv = 'Data;Movimento;Placa;Base;Modelo;Tipo;Oficina;OS;Entrada_OS;Previsao_Saida;Dias_Oficina;Status;Problema\n';
+        list.forEach(r => {
+          const clean = (s) => String(s ?? '').replace(/"/g, '""').replace(/[\r\n]+/g, ' ');
+          csv += `"${Utils.formatDateBR(r.date)}";"${r.mov === 'entrada' ? 'Entrou em Manutenção' : 'Saiu de Manutenção'}";"${clean(r.placa)}";"${clean(r.base)}";"${clean(r.modelo)}";"${clean(r.tipo)}";"${clean(r.oficina)}";"${clean(r.os)}";"${Utils.formatDateBR(r.entrada)}";"${Utils.formatDateBR(r.previsaoSaida)}";"${r.dias ?? ''}";"${clean(r.status)}";"${clean(r.problema)}"\n`;
+        });
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `DeLUNA_Entradas_Saidas_Manutencao_${Utils.todayISO()}.csv`;
+        link.click();
+        UI.toast('CSV de Entradas e Saídas por Dia exportado!', 'success');
       },
 
       renderManutencao(state) {
@@ -6539,6 +6706,29 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
         });
         const reincList = Object.values(byPlate).filter(x => x.count >= 2).sort((a, b) => b.count - a.count);
         const pctReinc = Object.keys(byPlate).length ? (reincList.length / Object.keys(byPlate).length) * 100 : null;
+
+        // Movimentações diárias (Entradas e Saídas por dia + respectiva base, respeitando todos os filtros)
+        const dailyMov = this.computeMaintDailyMovements(enrichOS, matchesBaseFilters);
+        const movDateFilter = mui.movDate || '';
+        const movTypeFilter = mui.movType || '';
+        const movLayout = mui.movLayout || 'por_dia';
+
+        const visibleMovDays = dailyMov.daysDesc
+          .filter(d => !movDateFilter || d.date === movDateFilter)
+          .map(d => ({
+            ...d,
+            entradasVis: movTypeFilter === 'saida' ? [] : d.entradas,
+            saidasVis: movTypeFilter === 'entrada' ? [] : d.saidas
+          }));
+
+        const visibleMovFlat = dailyMov.flatRows.filter(r => {
+          if (movDateFilter && r.date !== movDateFilter) return false;
+          if (movTypeFilter && r.mov !== movTypeFilter) return false;
+          return true;
+        });
+        const movEntCountVis = visibleMovDays.reduce((a, d) => a + d.entradasVis.length, 0);
+        const movSaiCountVis = visibleMovDays.reduce((a, d) => a + d.saidasVis.length, 0);
+        this._lastMaintDailyMovRows = visibleMovFlat;
 
         const tab = AppState.maintSubTab || 'abertas';
         const activeFilterCount = [effBase, effEmb, effMod, effTipo, effOfi, effStOS, effStOrc, qSearch].filter(Boolean).length;
@@ -6752,12 +6942,226 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
 
           <!-- ABAS DA TABELA -->
           <div class="flex flex-wrap gap-2 mb-4 text-xs">
-            <button onclick="AppState.maintSubTab='abertas'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='abertas'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2]'}">Em Aberto na Data (${tableOpenOS.length})</button>
-            <button onclick="AppState.maintSubTab='os'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='os'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2]'}">Histórico de OS (${tableAllOS.length})</button>
-            <button onclick="AppState.maintSubTab='reincidencia'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='reincidencia'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2]'}">Reincidência por Veículo (${reincList.length})</button>
+            <button onclick="AppState.maintSubTab='abertas'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='abertas'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2] hover:bg-emerald-50'}">Em Aberto na Data (${tableOpenOS.length})</button>
+            <button onclick="AppState.maintSubTab='movimentacao_diaria'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-bold cursor-pointer ${tab==='movimentacao_diaria'?'bg-[#043927] text-white ring-2 ring-[#10B981]/50':'bg-white text-[#043927] border border-[#043927]/40 hover:bg-emerald-50'}">Entradas &amp; Saídas por Dia (+${dailyMov.totalEntradas} / -${dailyMov.totalSaidas})</button>
+            <button onclick="AppState.maintSubTab='os'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='os'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2] hover:bg-emerald-50'}">Histórico de OS (${tableAllOS.length})</button>
+            <button onclick="AppState.maintSubTab='reincidencia'; App.renderCurrentPage();" class="px-4 py-2 rounded-lg font-semibold cursor-pointer ${tab==='reincidencia'?'bg-[#043927] text-white':'bg-white text-slate-600 border border-[#DCE5E2] hover:bg-emerald-50'}">Reincidência por Veículo (${reincList.length})</button>
           </div>
 
-          ${tab === 'abertas' || tab === 'os' ? `
+          ${tab === 'movimentacao_diaria' ? `
+            <!-- NOVA ABA: ENTRADAS E SAÍDAS DE MANUTENÇÃO POR DIA (COM RESPECTIVA BASE) -->
+            <div class="space-y-4">
+              ${!dailyMov.hasEnoughDates ? `
+                <div class="p-6 bg-white rounded-xl border border-[#DCE5E2] text-center text-xs text-[#6B7280]">
+                  São necessárias pelo menos <strong>2 datas de referência</strong> (Coluna A da aba <code>manutenção</code>) para identificar automaticamente quais placas entraram e saíram a cada dia.
+                </div>
+              ` : `
+                <!-- Barra de Controles + Resumo de Entradas e Saídas -->
+                <div class="bg-white rounded-xl border border-[#DCE5E2] p-4 shadow-xs space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 class="text-sm sm:text-base font-bold text-[#043927]">Movimentação Diária da Oficina — Entradas e Saídas por Placa &amp; Base</h2>
+                      <p class="text-[11px] text-[#6B7280]">
+                        Comparativo dia a dia sobre as datas importadas (${Utils.formatDateBR(dailyMov.daysAsc[0]?.date)} a ${Utils.formatDateBR(dailyMov.daysAsc[dailyMov.daysAsc.length - 1]?.date)}) • Base inicial (${Utils.formatDateBR(dailyMov.firstDate)}): <strong>${dailyMov.firstDayOpenCount}</strong> placa(s) em aberto
+                      </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <select onchange="Pages.setMaintUI('movDate', this.value)" class="px-2.5 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[#043927]">
+                        <option value="">Todos os Dias (${dailyMov.daysDesc.length})</option>
+                        ${dailyMov.daysDesc.map(d => `<option value="${d.date}" ${movDateFilter===d.date?'selected':''}>${Utils.formatDateBR(d.date)} (+${d.entradas.length} / -${d.saidas.length})</option>`).join('')}
+                      </select>
+                      <select onchange="Pages.setMaintUI('movType', this.value)" class="px-2.5 py-1.5 rounded-lg bg-[#F4F7F6] border border-[#DCE5E2] font-semibold text-[#043927]">
+                        <option value="">Entradas e Saídas</option>
+                        <option value="entrada" ${movTypeFilter==='entrada'?'selected':''}>Somente Entradas (+)</option>
+                        <option value="saida" ${movTypeFilter==='saida'?'selected':''}>Somente Saídas (-)</option>
+                      </select>
+                      <div class="flex rounded-lg border border-[#DCE5E2] overflow-hidden">
+                        <button type="button" onclick="Pages.setMaintUI('movLayout', 'por_dia')" class="px-2.5 py-1.5 font-semibold cursor-pointer ${movLayout==='por_dia'?'bg-[#043927] text-white':'bg-white text-slate-600 hover:bg-[#F4F7F6]'}">Por Dia</button>
+                        <button type="button" onclick="Pages.setMaintUI('movLayout', 'tabela')" class="px-2.5 py-1.5 font-semibold cursor-pointer ${movLayout==='tabela'?'bg-[#043927] text-white':'bg-white text-slate-600 hover:bg-[#F4F7F6]'}">Tabela Única</button>
+                      </div>
+                      <button type="button" onclick="Pages.exportMaintDailyMovementsCSV()" class="px-3 py-1.5 rounded-lg bg-[#065F46] hover:bg-[#043927] text-white font-semibold transition cursor-pointer">Exportar CSV</button>
+                    </div>
+                  </div>
+
+                  <!-- 4 Mini KPIs do Período -->
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                      <div class="text-[10px] font-bold uppercase text-[#D97706]">Entraram em Manutenção</div>
+                      <div class="text-xl font-extrabold text-[#D97706] mt-0.5">+${movEntCountVis} <span class="text-xs font-semibold">placas</span></div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                      <div class="text-[10px] font-bold uppercase text-[#059669]">Saíram de Manutenção</div>
+                      <div class="text-xl font-extrabold text-[#059669] mt-0.5">-${movSaiCountVis} <span class="text-xs font-semibold">placas</span></div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="text-[10px] font-bold uppercase text-[#6B7280]">Saldo Líquido (Entr. − Saíd.)</div>
+                      <div class="text-xl font-extrabold mt-0.5 ${(movEntCountVis - movSaiCountVis) > 0 ? 'text-[#DC2626]' : (movEntCountVis - movSaiCountVis) < 0 ? 'text-[#059669]' : 'text-[#043927]'}">${(movEntCountVis - movSaiCountVis) > 0 ? '+' : ''}${movEntCountVis - movSaiCountVis} <span class="text-xs font-semibold">carros</span></div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F4F7F6] border border-[#DCE5E2]">
+                      <div class="text-[10px] font-bold uppercase text-[#6B7280]">Dias Exibidos</div>
+                      <div class="text-xl font-extrabold text-[#043927] mt-0.5">${visibleMovDays.length} <span class="text-xs font-semibold">dia(s)</span></div>
+                    </div>
+                  </div>
+
+                  <!-- Gráfico Diário Entradas vs Saídas -->
+                  <div class="bg-[#F4F7F6]/60 rounded-xl border border-[#DCE5E2] p-3">
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-xs font-bold text-[#043927]">Fluxo Diário: Entradas vs. Saídas de Manutenção</span>
+                      <span class="text-[10px] text-[#6B7280]">Clique na barra de um dia para filtrar</span>
+                    </div>
+                    <div class="chart-box-sm" style="height:210px"><canvas id="maintMovDailyChart"></canvas></div>
+                  </div>
+                </div>
+
+                ${movLayout === 'por_dia' ? `
+                  <!-- VISÃO AGRUPADA POR DIA: DUAS COLUNAS (ENTRARAM | SAÍRAM) -->
+                  <div class="space-y-4">
+                    ${visibleMovDays.map(day => {
+                      const saldoCls = day.saldo > 0 ? 'bg-red-50 text-[#DC2626] border-red-200' : day.saldo < 0 ? 'bg-emerald-50 text-[#059669] border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200';
+                      return `
+                        <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+                          <div class="px-4 py-3 bg-[#043927] text-white flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2.5 flex-wrap">
+                              <span class="text-sm font-extrabold">${Utils.formatDateBR(day.date)}</span>
+                              <span class="text-[11px] text-emerald-200/80">comparado com ${Utils.formatDateBR(day.prevDate)}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span class="px-2.5 py-0.5 rounded-full font-bold bg-amber-400/20 text-amber-200 border border-amber-300/40">+${day.entradasVis.length} entraram</span>
+                              <span class="px-2.5 py-0.5 rounded-full font-bold bg-emerald-400/20 text-emerald-200 border border-emerald-300/40">-${day.saidasVis.length} saíram</span>
+                              <span class="px-2.5 py-0.5 rounded-full font-bold border ${saldoCls}">Saldo: ${day.saldo > 0 ? '+' : ''}${day.saldo}</span>
+                              <span class="px-2.5 py-0.5 rounded-full font-semibold bg-white/10 text-white">Abertos no dia: ${day.openCountDay}</span>
+                            </div>
+                          </div>
+
+                          <div class="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#DCE5E2]">
+                            <!-- Coluna Entraram em Manutenção -->
+                            <div class="flex flex-col">
+                              <div class="px-4 py-2 bg-amber-50/80 border-b border-amber-200/70 flex items-center justify-between text-xs">
+                                <span class="font-extrabold text-[#D97706] uppercase tracking-wide">Entraram em Manutenção (${day.entradasVis.length})</span>
+                                <span class="text-[10px] text-amber-900/70">Novas placas em oficina no dia</span>
+                              </div>
+                              ${day.entradasVis.length === 0 ? `
+                                <div class="p-5 text-center text-xs text-[#6B7280]">Nenhuma placa entrou em manutenção nesta data${activeFilterCount > 0 ? ' (nos filtros ativos)' : ''}.</div>
+                              ` : `
+                                <div class="overflow-x-auto">
+                                  <table class="w-full text-xs text-left">
+                                    <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2]">
+                                      <tr>
+                                        <th class="px-3 py-2">Placa</th>
+                                        <th class="px-3 py-2">Base</th>
+                                        <th class="px-3 py-2">Tipo / Modelo</th>
+                                        <th class="px-3 py-2">Oficina / Problema</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-[#DCE5E2]">
+                                      ${day.entradasVis.map(r => `
+                                        <tr onclick="UI.openVehiclePage('${r.placa}')" class="hover:bg-amber-50/40 cursor-pointer">
+                                          <td class="px-3 py-2 font-extrabold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(r.placa)}</td>
+                                          <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[#043927]/10 text-[#043927] font-bold text-[11px]">${Utils.escapeHTML(r.base)}</span></td>
+                                          <td class="px-3 py-2">
+                                            <div class="font-bold ${r.isSinistro ? 'text-[#DC2626]' : 'text-[#D97706]'}">${Utils.escapeHTML(r.tipo)}</div>
+                                            <div class="text-[10px] text-[#6B7280] max-w-[130px] truncate" title="${Utils.escapeHTML(r.modelo)}">${Utils.escapeHTML(r.modelo)}</div>
+                                          </td>
+                                          <td class="px-3 py-2 max-w-[200px]">
+                                            <div class="font-medium text-slate-700 truncate" title="${Utils.escapeHTML(r.oficina)}">${Utils.escapeHTML(r.oficina)}</div>
+                                            <div class="text-[10px] text-[#6B7280] truncate" title="${Utils.escapeHTML(r.problema)}">${Utils.escapeHTML(r.problema)}</div>
+                                          </td>
+                                        </tr>
+                                      `).join('')}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              `}
+                            </div>
+
+                            <!-- Coluna Saíram de Manutenção -->
+                            <div class="flex flex-col">
+                              <div class="px-4 py-2 bg-emerald-50/80 border-b border-emerald-200/70 flex items-center justify-between text-xs">
+                                <span class="font-extrabold text-[#059669] uppercase tracking-wide">Saíram de Manutenção (${day.saidasVis.length})</span>
+                                <span class="text-[10px] text-emerald-900/70">Liberadas / deixaram a fila da oficina</span>
+                              </div>
+                              ${day.saidasVis.length === 0 ? `
+                                <div class="p-5 text-center text-xs text-[#6B7280]">Nenhuma placa saiu de manutenção nesta data${activeFilterCount > 0 ? ' (nos filtros ativos)' : ''}.</div>
+                              ` : `
+                                <div class="overflow-x-auto">
+                                  <table class="w-full text-xs text-left">
+                                    <thead class="bg-[#F4F7F6] text-[#043927] border-b border-[#DCE5E2]">
+                                      <tr>
+                                        <th class="px-3 py-2">Placa</th>
+                                        <th class="px-3 py-2">Base</th>
+                                        <th class="px-3 py-2">Tipo / Modelo</th>
+                                        <th class="px-3 py-2">Oficina / Tempo</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-[#DCE5E2]">
+                                      ${day.saidasVis.map(r => `
+                                        <tr onclick="UI.openVehiclePage('${r.placa}')" class="hover:bg-emerald-50/40 cursor-pointer">
+                                          <td class="px-3 py-2 font-extrabold text-[#059669] whitespace-nowrap">${Utils.escapeHTML(r.placa)}</td>
+                                          <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-emerald-50 text-[#043927] border border-emerald-200 font-bold text-[11px]">${Utils.escapeHTML(r.base)}</span></td>
+                                          <td class="px-3 py-2">
+                                            <div class="font-bold ${r.isSinistro ? 'text-[#DC2626]' : 'text-slate-700'}">${Utils.escapeHTML(r.tipo)}</div>
+                                            <div class="text-[10px] text-[#6B7280] max-w-[130px] truncate" title="${Utils.escapeHTML(r.modelo)}">${Utils.escapeHTML(r.modelo)}</div>
+                                          </td>
+                                          <td class="px-3 py-2 max-w-[200px]">
+                                            <div class="font-medium text-slate-700 truncate" title="${Utils.escapeHTML(r.oficina)}">${Utils.escapeHTML(r.oficina)}</div>
+                                            <div class="text-[10px] text-[#6B7280]">${r.dias !== null ? `${r.dias} dia(s) na oficina` : '—'} • ${Utils.escapeHTML(r.os)}</div>
+                                          </td>
+                                        </tr>
+                                      `).join('')}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              `}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `
+                  <!-- VISÃO TABELA ÚNICA CONSOLIDADA -->
+                  <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
+                    <div class="overflow-x-auto max-h-[540px]">
+                      <table class="w-full text-xs text-left">
+                        <thead class="bg-[#043927] text-white sticky top-0">
+                          <tr>
+                            <th class="px-3 py-2.5">Data</th>
+                            <th class="px-3 py-2.5">Movimentação</th>
+                            <th class="px-3 py-2.5">Placa</th>
+                            <th class="px-3 py-2.5">Base</th>
+                            <th class="px-3 py-2.5">Modelo</th>
+                            <th class="px-3 py-2.5">Tipo</th>
+                            <th class="px-3 py-2.5">Oficina</th>
+                            <th class="px-3 py-2.5">Problema</th>
+                            <th class="px-3 py-2.5">OS</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#DCE5E2]">
+                          ${visibleMovFlat.map(r => `
+                            <tr onclick="UI.openVehiclePage('${r.placa}')" class="hover:bg-[#F4F7F6] cursor-pointer">
+                              <td class="px-3 py-2 font-bold text-[#043927] whitespace-nowrap">${Utils.formatDateBR(r.date)}</td>
+                              <td class="px-3 py-2 whitespace-nowrap">
+                                ${r.mov === 'entrada'
+                                  ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-[#D97706] border border-amber-200">+ Entrou em Manutenção</span>'
+                                  : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-[#059669] border border-emerald-200">- Saiu de Manutenção</span>'}
+                              </td>
+                              <td class="px-3 py-2 font-extrabold text-[#043927] whitespace-nowrap">${Utils.escapeHTML(r.placa)}</td>
+                              <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[#043927]/10 text-[#043927] font-bold text-[11px]">${Utils.escapeHTML(r.base)}</span></td>
+                              <td class="px-3 py-2 whitespace-nowrap">${Utils.escapeHTML(r.modelo)}</td>
+                              <td class="px-3 py-2 whitespace-nowrap font-semibold ${r.isSinistro ? 'text-[#DC2626]' : 'text-slate-700'}">${Utils.escapeHTML(r.tipo)}</td>
+                              <td class="px-3 py-2 max-w-[160px] truncate" title="${Utils.escapeHTML(r.oficina)}">${Utils.escapeHTML(r.oficina)}</td>
+                              <td class="px-3 py-2 max-w-[220px] truncate text-[#6B7280]" title="${Utils.escapeHTML(r.problema)}">${Utils.escapeHTML(r.problema)}</td>
+                              <td class="px-3 py-2 whitespace-nowrap font-semibold text-slate-600">${Utils.escapeHTML(r.os)}</td>
+                            </tr>
+                          `).join('') || `<tr><td colspan="9" class="p-6 text-center text-[#6B7280]">Nenhuma movimentação encontrada para os filtros ativos.</td></tr>`}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                `}
+              `}
+            </div>
+          ` : tab === 'abertas' || tab === 'os' ? `
             <div class="bg-white rounded-xl border border-[#DCE5E2] overflow-hidden shadow-xs">
               <div class="p-3.5 border-b border-[#DCE5E2] flex flex-wrap justify-between items-center gap-2 bg-[#F4F7F6]">
                 <span class="text-xs font-semibold text-[#043927]">
@@ -6807,6 +7211,34 @@ CREATE TABLE IF NOT EXISTS sla_alerts_log (
             </div>
           `}
         `;
+
+        if (tab === 'movimentacao_diaria' && dailyMov.hasEnoughDates) {
+          const chartDays = dailyMov.daysAsc;
+          ChartManager.render('maintMovDailyChart', {
+            type: 'bar',
+            data: {
+              labels: chartDays.map(d => Utils.formatDateBR(d.date)),
+              datasets: [
+                { label: 'Entraram em Manutenção', data: chartDays.map(d => d.entradas.length), backgroundColor: '#D97706', borderRadius: 4 },
+                { label: 'Saíram de Manutenção', data: chartDays.map(d => d.saidas.length), backgroundColor: '#10B981', borderRadius: 4 }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+              onClick: (_, els) => {
+                if (els.length > 0) {
+                  const chosen = chartDays[els[0].index]?.date;
+                  if (chosen) {
+                    AppState.maintUI.movDate = AppState.maintUI.movDate === chosen ? '' : chosen;
+                    App.renderCurrentPage();
+                  }
+                }
+              }
+            }
+          });
+        }
       },
 
       filterTable(tableId, q) {
