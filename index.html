@@ -101,10 +101,15 @@
     }
 
     * { box-sizing: border-box; }
-    html, body {
+    html {
       max-width: 100%;
       overflow-x: clip;
       -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      max-width: 100%;
+      overflow-x: clip;
+      overflow-y: visible;
     }
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -398,7 +403,7 @@
     }
   </style>
 </head>
-<body class="overflow-x-hidden">
+<body>
   <!-- Hidden Universal File Inputs -->
   <input type="file" id="universalFileInput" accept=".xlsx,.xls,.csv" multiple class="hidden" />
   <input type="file" id="backupFileInput" accept=".json" class="hidden" />
@@ -424,7 +429,7 @@
 
   <div id="appShell" class="flex min-h-screen w-full relative">
     <!-- ==================== COLLAPSIBLE SIDEBAR (17 MODULES) ==================== -->
-    <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-[100dvh] lg:h-screen flex flex-col shrink-0 -translate-x-full lg:translate-x-0 shadow-xl select-none">
+    <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-[100dvh] lg:h-screen lg:self-start flex flex-col shrink-0 -translate-x-full lg:translate-x-0 shadow-xl select-none">
       <!-- Brand Header -->
       <div class="h-16 px-4 border-b border-white/10 flex items-center justify-between shrink-0 bg-white dark:bg-[#0D151E]">
         <div class="flex items-center gap-2.5 overflow-hidden">
@@ -4447,9 +4452,10 @@
         lucide.createIcons();
       },
       toggleMobileSidebar(open) {
+        const isMobile = window.innerWidth < 1024;
         document.getElementById('sidebar').classList.toggle('-translate-x-full', !open);
         document.getElementById('sidebarOverlay').classList.toggle('hidden', !open);
-        document.body.style.overflow = open ? 'hidden' : '';
+        document.body.style.overflowY = (open && isMobile) ? 'hidden' : '';
       },
       toggleExportMenu(force) {
         const dd = document.getElementById('exportDropdown');
@@ -4748,16 +4754,20 @@
 
         // 2. Linha Temporal
         const avails = [...AppState.dailyAvailability].sort((a,b) => a.refDate.localeCompare(b.refDate));
+        const minAv = avails.length ? Math.min(...avails.map(a => Number(a.pctDisponibilidade || 0))) : 70;
+        const yMinLine = Math.max(0, Math.floor((Math.min(minAv, meta) - 8) / 5) * 5);
         ApexChartEngine.render('chExecLine', {
-          chart: { type: 'area', height: 250 },
+          chart: { type: 'line', height: 250 },
           series: [
-            { name: 'Disponibilidade %', data: avails.map(a => Number((a.pctDisponibilidade || 0).toFixed(1))) },
-            { name: 'Meta %', data: avails.map(() => meta) }
+            { name: 'Disponibilidade %', type: 'area', data: avails.map(a => Number((a.pctDisponibilidade || 0).toFixed(1))) },
+            { name: 'Meta %', type: 'line', data: avails.map(() => meta) }
           ],
-          xaxis: { categories: avails.map(a => Utils.formatDateBR(a.refDate)) },
-          yaxis: { min: 0, max: 100 },
+          dataLabels: { enabled: false },
+          xaxis: { categories: avails.map(a => Utils.formatDateBR(a.refDate)), tickAmount: 6 },
+          yaxis: { min: yMinLine, max: 100, labels: { formatter: v => `${Number(v).toFixed(0)}%` } },
           stroke: { curve: 'smooth', width: [3, 2], dashArray: [0, 5] },
-          fill: { type: ['gradient', 'solid'], gradient: { opacityFrom: 0.35, opacityTo: 0.02 } },
+          markers: { size: [3, 0], hover: { size: 5 } },
+          fill: { type: ['gradient', 'solid'], opacity: [0.32, 1], gradient: { shadeIntensity: 1, opacityFrom: 0.35, opacityTo: 0.04, stops: [0, 100] } },
           colors: ['#10B981', '#1677C8']
         });
 
@@ -4807,8 +4817,10 @@
             Number(fuelScore.toFixed(1)),
             Number(costScore.toFixed(1))
           ] }],
-          xaxis: { categories: ['Disponib.', 'SLA', 'Checklists', 'Bipagem', 'Combustível', 'Custos'] },
+          xaxis: { categories: ['Disponib.', 'SLA', 'Checklists', 'Bipagem', 'Combust.', 'Custos'] },
           yaxis: { max: 100, show: false },
+          plotOptions: { radar: { size: 78 } },
+          grid: { padding: { left: 10, right: 10 } },
           colors: ['#10B981'],
           fill: { opacity: 0.25 }
         });
@@ -5071,6 +5083,7 @@
 
         ApexChartEngine.render('chDispLine', {
           chart: { type: 'line', height: 290 },
+          dataLabels: { enabled: false },
           series: ui.dispChartMode === 'qtd'
             ? [{ name: 'Disponíveis', data: avails.map(a => a.disponiveis) }, { name: 'Manutenção', data: avails.map(a => a.emManutencao) }, { name: 'Sinistro', data: avails.map(a => a.emSinistro) }]
             : [{ name: 'Disponibilidade %', data: avails.map(a => Number((a.pctDisponibilidade||0).toFixed(1))) }, { name: `Meta (${meta}%)`, data: avails.map(() => meta) }],
@@ -6563,6 +6576,7 @@
         AppState.currentPage = page;
         document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
         UI.toggleMobileSidebar(false);
+        window.scrollTo({ top: 0, behavior: 'instant' });
         App.renderCurrentPage();
       }
     };
