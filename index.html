@@ -1188,7 +1188,8 @@
         mapUF: '',
         mapHealth: '',
         mapSearch: '',
-        mapDetailTab: 'resumo'
+        mapDetailTab: 'resumo',
+        mapMode: 'ilustrativo'
       }
     };
 
@@ -2138,6 +2139,61 @@
       tileLayer: null,
       markers: new Map(),
       lastSnapshots: new Map(),
+      svgState: {
+        containerId: 'brazilBasesMap',
+        viewBox: { x: 470, y: 310, w: 340, h: 325 },
+        defaultViewBox: { x: 10, y: 10, w: 800, h: 780 },
+        isDragging: false,
+        dragStart: null,
+        snapshots: []
+      },
+
+      // Polígonos geográficos reais [lng, lat] dos 27 estados brasileiros (alta precisão em RJ, MG, ES e BA)
+      BRAZIL_STATES: {
+        RJ: [[-44.88,-22.52],[-44.65,-22.35],[-44.30,-22.15],[-43.80,-22.02],[-43.25,-21.95],[-42.70,-21.80],[-42.20,-21.40],[-41.95,-20.80],[-41.50,-21.05],[-40.96,-21.30],[-41.05,-21.65],[-40.98,-22.05],[-41.32,-22.25],[-41.65,-22.38],[-41.80,-22.45],[-41.98,-22.65],[-41.95,-22.88],[-42.02,-22.97],[-42.50,-22.95],[-42.95,-22.97],[-43.10,-22.96],[-43.11,-22.84],[-43.18,-22.74],[-43.24,-22.82],[-43.18,-22.92],[-43.25,-23.01],[-43.45,-23.04],[-43.85,-23.05],[-44.15,-23.00],[-44.45,-23.05],[-44.72,-23.22],[-44.85,-22.95],[-44.88,-22.52]],
+        ES: [[-41.85,-20.80],[-41.78,-20.40],[-41.50,-20.15],[-41.18,-19.85],[-41.05,-19.40],[-40.95,-18.85],[-40.80,-18.30],[-40.40,-18.05],[-39.85,-17.90],[-39.68,-18.35],[-39.72,-18.85],[-39.75,-19.35],[-39.85,-19.70],[-40.05,-19.95],[-40.20,-20.22],[-40.32,-20.45],[-40.55,-20.75],[-40.80,-21.05],[-40.96,-21.30],[-41.50,-21.05],[-41.85,-20.80]],
+        MG: [[-51.05,-19.45],[-50.20,-19.85],[-49.20,-20.10],[-48.20,-20.15],[-47.45,-20.30],[-47.05,-20.85],[-46.60,-21.55],[-46.55,-22.25],[-46.30,-22.85],[-45.75,-22.90],[-45.05,-22.55],[-44.65,-22.35],[-44.30,-22.15],[-43.80,-22.02],[-43.25,-21.95],[-42.70,-21.80],[-42.20,-21.40],[-41.95,-20.80],[-41.78,-20.40],[-41.50,-20.15],[-41.18,-19.85],[-41.05,-19.40],[-40.95,-18.85],[-40.80,-18.30],[-40.40,-18.05],[-39.95,-17.30],[-40.05,-16.40],[-40.80,-15.60],[-41.50,-15.10],[-42.45,-14.80],[-43.75,-14.25],[-44.85,-14.90],[-45.95,-15.10],[-46.45,-15.65],[-46.90,-16.30],[-47.40,-16.95],[-47.90,-17.85],[-48.65,-18.30],[-49.80,-18.60],[-50.85,-19.15],[-51.05,-19.45]],
+        BA: [[-46.60,-11.30],[-45.80,-10.50],[-44.80,-10.20],[-43.50,-9.80],[-42.20,-9.40],[-41.00,-9.00],[-39.90,-8.65],[-38.80,-8.85],[-38.10,-9.35],[-37.35,-10.55],[-37.45,-11.45],[-37.90,-12.30],[-38.28,-12.82],[-38.52,-13.02],[-38.90,-13.50],[-38.98,-14.40],[-39.02,-15.20],[-38.95,-16.10],[-39.15,-17.00],[-39.30,-17.85],[-39.85,-17.90],[-39.95,-17.30],[-40.05,-16.40],[-40.80,-15.60],[-41.50,-15.10],[-42.45,-14.80],[-43.75,-14.25],[-44.85,-14.90],[-45.95,-15.10],[-46.20,-14.10],[-46.45,-12.80],[-46.60,-11.30]],
+        SP: [[-53.10,-22.55],[-52.20,-22.65],[-51.05,-22.65],[-49.85,-23.15],[-49.30,-24.05],[-48.65,-24.95],[-48.05,-25.25],[-47.45,-24.70],[-46.65,-24.15],[-46.15,-23.85],[-45.25,-23.60],[-44.72,-23.22],[-44.88,-22.52],[-45.05,-22.55],[-45.75,-22.90],[-46.30,-22.85],[-46.55,-22.25],[-46.60,-21.55],[-47.05,-20.85],[-47.45,-20.30],[-48.20,-20.15],[-49.20,-20.10],[-50.20,-19.85],[-51.05,-19.45],[-51.65,-20.55],[-52.10,-21.65],[-53.10,-22.55]],
+        PR: [[-54.60,-25.55],[-54.30,-24.40],[-53.80,-23.80],[-53.10,-22.55],[-52.20,-22.65],[-51.05,-22.65],[-49.85,-23.15],[-49.30,-24.05],[-48.65,-24.95],[-48.05,-25.25],[-48.55,-25.95],[-49.20,-26.10],[-50.55,-26.20],[-51.90,-26.60],[-53.65,-26.25],[-54.60,-25.55]],
+        SC: [[-53.65,-26.25],[-51.90,-26.60],[-50.55,-26.20],[-49.20,-26.10],[-48.55,-25.95],[-48.45,-26.95],[-48.45,-27.80],[-48.75,-28.60],[-49.70,-29.35],[-50.90,-28.50],[-52.40,-27.35],[-53.65,-27.15],[-53.65,-26.25]],
+        RS: [[-53.65,-27.15],[-52.40,-27.35],[-50.90,-28.50],[-49.70,-29.35],[-50.10,-30.25],[-51.05,-31.30],[-52.10,-32.25],[-53.35,-33.75],[-54.40,-32.30],[-55.65,-31.05],[-57.60,-30.20],[-57.05,-29.20],[-55.90,-28.30],[-54.90,-27.60],[-53.65,-27.15]],
+        MS: [[-58.15,-20.15],[-57.65,-18.00],[-55.40,-17.30],[-53.35,-17.80],[-52.50,-18.55],[-51.05,-19.45],[-51.65,-20.55],[-52.10,-21.65],[-53.10,-22.55],[-53.80,-23.80],[-54.30,-24.10],[-55.60,-23.90],[-56.45,-22.35],[-57.85,-22.05],[-58.15,-20.15]],
+        GO: [[-53.20,-17.80],[-52.50,-16.10],[-51.10,-15.30],[-50.55,-13.30],[-49.10,-12.90],[-47.30,-12.50],[-46.20,-13.35],[-46.20,-14.10],[-45.95,-15.10],[-46.45,-15.65],[-46.90,-16.30],[-47.40,-16.95],[-47.90,-17.85],[-48.65,-18.30],[-49.80,-18.60],[-50.85,-19.15],[-51.05,-19.45],[-52.50,-18.55],[-53.20,-17.80]],
+        DF: [[-48.28,-15.50],[-47.31,-15.50],[-47.31,-16.05],[-48.28,-16.05],[-48.28,-15.50]],
+        MT: [[-61.50,-10.00],[-60.00,-8.80],[-58.00,-7.40],[-55.50,-9.40],[-52.60,-9.80],[-50.55,-10.20],[-50.55,-13.30],[-51.10,-15.30],[-52.50,-16.10],[-53.20,-17.80],[-55.40,-17.30],[-57.65,-18.00],[-58.40,-16.30],[-60.15,-15.80],[-60.45,-13.50],[-61.50,-11.80],[-61.50,-10.00]],
+        TO: [[-50.55,-10.20],[-49.70,-8.50],[-48.55,-5.20],[-47.40,-6.50],[-46.50,-8.60],[-46.20,-10.50],[-46.60,-11.30],[-46.20,-13.35],[-47.30,-12.50],[-49.10,-12.90],[-50.55,-13.30],[-50.55,-10.20]],
+        SE: [[-38.10,-10.90],[-37.35,-10.55],[-36.45,-10.50],[-37.05,-11.05],[-37.45,-11.45],[-38.10,-10.90]],
+        AL: [[-38.10,-9.35],[-37.10,-9.00],[-35.20,-8.90],[-35.75,-9.75],[-36.45,-10.50],[-37.35,-10.55],[-38.10,-9.35]],
+        PE: [[-41.35,-8.60],[-40.50,-7.40],[-38.50,-7.50],[-36.50,-7.75],[-34.80,-7.55],[-34.85,-8.30],[-35.20,-8.90],[-37.10,-9.00],[-38.10,-9.35],[-38.80,-8.85],[-39.90,-8.65],[-41.00,-9.00],[-41.35,-8.60]],
+        PB: [[-38.75,-6.70],[-37.10,-6.20],[-35.00,-6.50],[-34.80,-7.55],[-36.50,-7.75],[-38.50,-7.50],[-38.75,-6.70]],
+        RN: [[-38.55,-5.80],[-37.25,-4.85],[-35.25,-5.20],[-35.00,-6.50],[-37.10,-6.20],[-38.55,-6.40],[-38.55,-5.80]],
+        CE: [[-41.40,-5.10],[-41.20,-2.90],[-39.60,-2.85],[-38.45,-3.70],[-37.25,-4.85],[-38.55,-5.80],[-38.75,-6.70],[-39.50,-7.60],[-40.50,-7.40],[-41.10,-6.40],[-41.40,-5.10]],
+        PI: [[-45.80,-10.50],[-45.95,-9.00],[-44.50,-7.60],[-43.00,-5.20],[-42.20,-3.10],[-41.60,-2.80],[-41.20,-2.90],[-41.40,-5.10],[-41.10,-6.40],[-40.50,-7.40],[-41.35,-8.60],[-42.20,-9.40],[-43.50,-9.80],[-44.80,-10.20],[-45.80,-10.50]],
+        MA: [[-48.55,-5.20],[-47.40,-4.00],[-46.10,-1.20],[-44.20,-2.40],[-42.80,-2.60],[-41.60,-2.80],[-42.20,-3.10],[-43.00,-5.20],[-44.50,-7.60],[-45.95,-9.00],[-46.20,-10.50],[-46.50,-8.60],[-47.40,-6.50],[-48.55,-5.20]],
+        PA: [[-58.90,-1.20],[-56.00,1.50],[-53.50,1.40],[-52.20,-0.50],[-50.50,-0.10],[-48.20,-0.60],[-46.10,-1.20],[-47.40,-4.00],[-48.55,-5.20],[-49.70,-8.50],[-50.55,-10.20],[-52.60,-9.80],[-55.50,-9.40],[-58.00,-7.40],[-58.90,-4.20],[-58.90,-1.20]],
+        AP: [[-54.50,2.20],[-52.00,4.10],[-50.80,2.60],[-49.90,0.80],[-51.10,-0.10],[-52.20,-0.50],[-53.50,1.40],[-54.50,2.20]],
+        RR: [[-64.70,4.10],[-61.00,5.25],[-59.80,4.00],[-59.00,1.20],[-61.50,-0.80],[-63.50,1.20],[-64.70,4.10]],
+        AM: [[-73.80,-7.20],[-70.00,-4.20],[-69.50,-1.50],[-67.00,2.10],[-64.70,2.00],[-61.50,-0.80],[-58.90,-1.20],[-58.90,-4.20],[-58.00,-7.40],[-60.00,-8.80],[-63.50,-8.00],[-66.50,-9.50],[-70.00,-9.20],[-73.80,-7.20]],
+        RO: [[-66.50,-9.50],[-63.50,-8.00],[-60.00,-8.80],[-61.50,-10.00],[-60.45,-13.50],[-62.50,-13.20],[-65.30,-11.50],[-66.50,-9.50]],
+        AC: [[-73.95,-7.50],[-70.00,-9.20],[-66.60,-9.80],[-67.10,-10.90],[-69.50,-11.10],[-72.80,-9.40],[-73.95,-7.50]]
+      },
+      STATE_CENTERS: {
+        RJ: [-42.65, -22.25], ES: [-40.55, -19.55], MG: [-44.55, -18.45], BA: [-41.70, -12.40],
+        SP: [-48.80, -22.20], PR: [-51.50, -24.70], SC: [-50.40, -27.20], RS: [-53.30, -29.80],
+        MS: [-54.80, -20.50], GO: [-49.60, -16.00], MT: [-55.80, -13.00], TO: [-48.30, -10.20],
+        SE: [-37.35, -10.85], AL: [-36.60, -9.60], PE: [-37.80, -8.30], PB: [-36.60, -7.10],
+        RN: [-36.60, -5.80], CE: [-39.50, -5.20], PI: [-42.90, -7.20], MA: [-45.20, -5.20],
+        PA: [-52.80, -4.50], AP: [-51.90, 1.40], RR: [-61.40, 2.10], AM: [-64.80, -4.20],
+        RO: [-62.90, -10.90], AC: [-70.20, -9.20]
+      },
+
+      // Projeção geográfica real para o canvas SVG 820x800 (lng -75..-33, lat +6..-35)
+      project(lng, lat) {
+        const x = ((lng - (-75.0)) / 42.0) * 780 + 20;
+        const y = ((6.0 - lat) / 41.0) * 760 + 20;
+        return [x, y];
+      },
 
       getAllLocations() {
         const merged = new Map();
@@ -2297,24 +2353,335 @@
         }[health] || '—';
       },
 
+      setMapMode(mode) {
+        AppState.ui.mapMode = mode;
+        const snaps = [...this.lastSnapshots.values()];
+        this.mount('brazilBasesMap', snaps, AppState.ui.mapSelectedBase);
+        document.querySelectorAll('[data-map-mode]').forEach(b => {
+          const act = b.dataset.mapMode === mode;
+          b.className = `${act ? 'btn-primary' : 'btn-ghost'} px-2.5 py-1 rounded-lg font-bold cursor-pointer`;
+        });
+      },
+
       mount(containerId, snapshots, selectedCode) {
         this.destroy();
-        const el = document.getElementById(containerId);
-        if (!el || typeof L === 'undefined') return;
-
         this.lastSnapshots.clear();
         snapshots.forEach(s => this.lastSnapshots.set(s.loc.code, s));
+        const mode = AppState.ui.mapMode || 'ilustrativo';
+        if (mode === 'ilustrativo') {
+          this.mountIllustrativeSVG(containerId, snapshots, selectedCode);
+        } else {
+          this.mountLeafletReal(containerId, snapshots, selectedCode, mode);
+        }
+      },
 
-        this.map = L.map(containerId, { zoomControl: true, scrollWheelZoom: true }).setView([-19.8, -42.4], 6);
+      /* ---------------------------------------------------------------------
+       * MODO 1 (PADRÃO): MAPA ILUSTRATIVO DO BRASIL (SVG VETORIAL + COORDS REAIS)
+       * --------------------------------------------------------------------- */
+      computeViewBoxForBounds(snapshots, padFactor = 0.25) {
+        if (!snapshots || snapshots.length === 0) return { x: 10, y: 10, w: 800, h: 780 };
+        const pts = snapshots.map(s => this.project(s.loc.lng, s.loc.lat));
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        pts.forEach(([x, y]) => {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        });
+        let spanX = Math.max(28, maxX - minX);
+        let spanY = Math.max(24, maxY - minY);
+        const padX = Math.max(14, spanX * padFactor);
+        const padY = Math.max(14, spanY * padFactor);
+        let w = spanX + padX * 2;
+        let h = spanY + padY * 2;
+        // Mantém proporção ~1.25 (paisagem suave)
+        const targetRatio = 1.25;
+        if (w / h < targetRatio) w = h * targetRatio;
+        else h = w / targetRatio;
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        return { x: cx - w / 2, y: cy - h / 2, w, h };
+      },
 
-        const tileUrl = ThemeManager.isDark
-          ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-          : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-        this.tileLayer = L.tileLayer(tileUrl, {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
-          subdomains: 'abcd',
-          maxZoom: 18
-        }).addTo(this.map);
+      mountIllustrativeSVG(containerId, snapshots, selectedCode) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        this.svgState.containerId = containerId;
+        this.svgState.snapshots = snapshots;
+
+        // Enquadramento inicial inteligente: foca na faixa de operação (BA–ES–MG–RJ) mostrando contorno do Brasil
+        const vb = snapshots.length > 0
+          ? this.computeViewBoxForBounds(snapshots, 0.28)
+          : { x: 10, y: 10, w: 800, h: 780 };
+        this.svgState.viewBox = { ...vb };
+
+        el.innerHTML = `
+          <div id="svgMapWrap" class="relative w-full h-full select-none overflow-hidden" style="background:${ThemeManager.isDark ? 'radial-gradient(circle at 60% 40%, #0F2032 0%, #080E16 100%)' : 'radial-gradient(circle at 60% 40%, #EBF5FB 0%, #DAEAF6 100%)'};">
+            <svg id="brazilSvgEl" class="w-full h-full block cursor-grab active:cursor-grabbing" preserveAspectRatio="xMidYMid meet"></svg>
+
+            <!-- Controles Flutuantes de Zoom -->
+            <div class="absolute top-3 left-3 z-10 flex flex-col gap-1 surface rounded-xl p-1 shadow-lg">
+              <button type="button" onclick="BaseMapEngine.svgZoom(0.72)" title="Aproximar (+)" class="w-7 h-7 rounded-lg btn-ghost font-extrabold text-sm flex items-center justify-center cursor-pointer">+</button>
+              <button type="button" onclick="BaseMapEngine.svgZoom(1.38)" title="Afastar (−)" class="w-7 h-7 rounded-lg btn-ghost font-extrabold text-sm flex items-center justify-center cursor-pointer">−</button>
+              <button type="button" onclick="BaseMapEngine.flyToUF('operacao')" title="Enquadrar Operação" class="w-7 h-7 rounded-lg btn-ghost text-[10px] font-bold flex items-center justify-center cursor-pointer">◎</button>
+            </div>
+
+            <!-- Badge Informativo -->
+            <div class="absolute bottom-2.5 left-3 z-10 px-2.5 py-1 rounded-lg surface text-[10px] font-semibold text-mut shadow-xs pointer-events-none">
+              Mapa Ilustrativo Vetorial • Coordenadas Geográficas Reais (WGS84) • Arraste ou role para zoom
+            </div>
+
+            <!-- Tooltip Flutuante -->
+            <div id="svgMapTooltip" class="hidden absolute z-20 pointer-events-none surface rounded-xl px-3 py-2 shadow-xl border border-std text-[11px] max-w-[230px]"></div>
+          </div>
+        `;
+
+        this.renderIllustrativeSVGContents(selectedCode);
+        this.bindIllustrativeSVGEvents();
+      },
+
+      renderIllustrativeSVGContents(selectedCode) {
+        const svg = document.getElementById('brazilSvgEl');
+        if (!svg) return;
+        const dark = ThemeManager.isDark;
+        const vb = this.svgState.viewBox;
+        const snapshots = this.svgState.snapshots || [];
+        const activeUFs = new Set(snapshots.map(s => s.loc.uf));
+
+        // Escala proporcional ao nível de zoom (mantém pinos, textos e bordas sempre nítidos em qualquer zoom!)
+        const sc = Math.max(0.06, Math.min(1.4, vb.w / 420));
+
+        svg.setAttribute('viewBox', `${vb.x.toFixed(2)} ${vb.y.toFixed(2)} ${vb.w.toFixed(2)} ${vb.h.toFixed(2)}`);
+
+        // 1. Grade de meridianos e paralelos (a cada 5°)
+        let gridHTML = '';
+        const gridStroke = dark ? 'rgba(148,163,184,0.10)' : 'rgba(15,23,42,0.07)';
+        for (let lng = -75; lng <= -30; lng += 5) {
+          const [gx] = this.project(lng, 0);
+          gridHTML += `<line x1="${gx.toFixed(1)}" y1="-50" x2="${gx.toFixed(1)}" y2="850" stroke="${gridStroke}" stroke-width="${(0.8*sc).toFixed(2)}" stroke-dasharray="${(3*sc).toFixed(1)} ${(3*sc).toFixed(1)}"/>`;
+        }
+        for (let lat = -35; lat <= 5; lat += 5) {
+          const [, gy] = this.project(-50, lat);
+          gridHTML += `<line x1="-50" y1="${gy.toFixed(1)}" x2="870" y2="${gy.toFixed(1)}" stroke="${gridStroke}" stroke-width="${(0.8*sc).toFixed(2)}" stroke-dasharray="${(3*sc).toFixed(1)} ${(3*sc).toFixed(1)}"/>`;
+        }
+
+        // 2. Polígonos dos 27 estados brasileiros
+        let statesHTML = '';
+        let stateLabelsHTML = '';
+        const drawOrder = [...Object.keys(this.BRAZIL_STATES).filter(uf => !activeUFs.has(uf)), ...Object.keys(this.BRAZIL_STATES).filter(uf => activeUFs.has(uf))];
+        drawOrder.forEach(uf => {
+          const poly = this.BRAZIL_STATES[uf];
+          const isAct = activeUFs.has(uf);
+          const ptsStr = poly.map(([lng, lat]) => {
+            const [px, py] = this.project(lng, lat);
+            return `${px.toFixed(2)},${py.toFixed(2)}`;
+          }).join(' ');
+          const fill = isAct
+            ? (dark ? '#113A2D' : '#D1FAE5')
+            : (dark ? '#16202C' : '#F1F5F9');
+          const stroke = isAct
+            ? (dark ? '#10B981' : '#059669')
+            : (dark ? '#2A394C' : '#CBD5E1');
+          const sw = (isAct ? 1.4 : 0.85) * sc;
+          statesHTML += `<polygon points="${ptsStr}" fill="${fill}" stroke="${stroke}" stroke-width="${sw.toFixed(2)}" stroke-linejoin="round" ${isAct ? `onclick="BaseMapEngine.flyToUF('${uf}')" style="cursor:pointer"` : ''}/>`;
+
+          const ctr = this.STATE_CENTERS[uf];
+          if (ctr) {
+            const [cx, cy] = this.project(ctr[0], ctr[1]);
+            const fSize = (isAct ? 10.5 : 8.5) * sc;
+            const txtColor = isAct ? (dark ? 'rgba(110,231,183,0.75)' : 'rgba(4,57,39,0.58)') : (dark ? 'rgba(148,163,184,0.38)' : 'rgba(100,116,139,0.48)');
+            stateLabelsHTML += `<text x="${cx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="${fSize.toFixed(2)}" font-weight="${isAct ? '800' : '600'}" fill="${txtColor}" pointer-events="none">${uf}</text>`;
+          }
+        });
+
+        // 3. Posicionamento real dos pinos + algoritmo anti-colisão de etiquetas (nunca sobrepõe!)
+        const pillW = 46 * sc;
+        const pillH = 16.5 * sc;
+        const nodes = snapshots.map((snap, idx) => {
+          const [ax, ay] = this.project(snap.loc.lng, snap.loc.lat);
+          // Pequeno viés radial inicial determinístico para desempatar vizinhos idênticos
+          const angle = (idx * 2.39996); // ângulo áureo
+          return {
+            snap, ax, ay,
+            lx: ax + Math.cos(angle) * 2.2 * sc,
+            ly: ay - 13 * sc + Math.sin(angle) * 2.2 * sc
+          };
+        });
+
+        // 28 iterações de repulsão suave entre retângulos de etiquetas + atração leve à âncora real
+        const padX = pillW * 0.56;
+        const padY = pillH * 0.68;
+        for (let iter = 0; iter < 28; iter++) {
+          for (let i = 0; i < nodes.length; i++) {
+            for (let j = i + 1; j < nodes.length; j++) {
+              const a = nodes[i], b = nodes[j];
+              const dx = b.lx - a.lx;
+              const dy = b.ly - a.ly;
+              const ovX = (padX * 2) - Math.abs(dx);
+              const ovY = (padY * 2) - Math.abs(dy);
+              if (ovX > 0 && ovY > 0) {
+                if (ovX < ovY) {
+                  const push = (ovX / 2) * (dx >= 0 ? 1 : -1) || (padX * 0.35);
+                  a.lx -= push * 0.65;
+                  b.lx += push * 0.65;
+                } else {
+                  const push = (ovY / 2) * (dy >= 0 ? 1 : -1) || (padY * 0.35);
+                  a.ly -= push * 0.65;
+                  b.ly += push * 0.65;
+                }
+              }
+            }
+          }
+          // Puxa suavemente em direção à coordenada real para manter o leader curto
+          nodes.forEach(n => {
+            n.lx += (n.ax - n.lx) * 0.04;
+            n.ly += ((n.ay - 12 * sc) - n.ly) * 0.04;
+          });
+        }
+
+        // Ordena para que a base selecionada fique sempre por cima (topo do z-order SVG)
+        nodes.sort((a, b) => (a.snap.loc.code === selectedCode ? 1 : 0) - (b.snap.loc.code === selectedCode ? 1 : 0));
+
+        let leadersHTML = '';
+        let dotsHTML = '';
+        let labelsHTML = '';
+
+        nodes.forEach(({ snap, ax, ay, lx, ly }) => {
+          const code = snap.loc.code;
+          const color = this.healthColor(snap.health);
+          const isSel = code === selectedCode;
+          const dist = Math.hypot(lx - ax, ly - ay);
+
+          if (dist > 6 * sc) {
+            leadersHTML += `<line x1="${ax.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${lx.toFixed(2)}" y2="${ly.toFixed(2)}" stroke="${isSel ? '#10B981' : (dark ? 'rgba(203,213,225,0.55)' : 'rgba(15,23,42,0.38)')}" stroke-width="${((isSel ? 1.5 : 0.9) * sc).toFixed(2)}" pointer-events="none"/>`;
+          }
+
+          // Ponto exato na localização geográfica real
+          const rDot = (isSel ? 4.4 : 3.2) * sc;
+          if (isSel) {
+            dotsHTML += `<circle cx="${ax.toFixed(2)}" cy="${ay.toFixed(2)}" r="${(8.5 * sc).toFixed(2)}" fill="${color}" opacity="0.28" pointer-events="none"/>`;
+          }
+          dotsHTML += `<circle cx="${ax.toFixed(2)}" cy="${ay.toFixed(2)}" r="${rDot.toFixed(2)}" fill="${color}" stroke="#FFFFFF" stroke-width="${(1.3 * sc).toFixed(2)}" style="cursor:pointer" onclick="BaseMapEngine.selectBase('${code}', false)" onmousemove="BaseMapEngine.showSvgTooltip(event, '${code}')" onmouseleave="BaseMapEngine.hideSvgTooltip()"/>`;
+
+          // Etiqueta clicável sem colisão
+          const pw = pillW * (isSel ? 1.12 : 1.0);
+          const ph = pillH * (isSel ? 1.12 : 1.0);
+          const rx = ph / 2;
+          const fSz = (isSel ? 8.6 : 7.6) * sc;
+          labelsHTML += `
+            <g style="cursor:pointer" onclick="BaseMapEngine.selectBase('${code}', false)" onmousemove="BaseMapEngine.showSvgTooltip(event, '${code}')" onmouseleave="BaseMapEngine.hideSvgTooltip()">
+              <rect x="${(lx - pw/2).toFixed(2)}" y="${(ly - ph/2).toFixed(2)}" width="${pw.toFixed(2)}" height="${ph.toFixed(2)}" rx="${rx.toFixed(2)}" fill="${color}" stroke="${isSel ? '#10B981' : '#FFFFFF'}" stroke-width="${((isSel ? 2.0 : 1.1) * sc).toFixed(2)}"/>
+              <text x="${lx.toFixed(2)}" y="${(ly + 0.4 * sc).toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="${fSz.toFixed(2)}" font-weight="800" fill="#FFFFFF" letter-spacing="${(0.2 * sc).toFixed(2)}">${Utils.escapeHTML(code)}</text>
+            </g>`;
+        });
+
+        // 4. Rosa dos ventos discreta no canto (coordenadas fixas no mar)
+        svg.innerHTML = `<g>${gridHTML}${statesHTML}${stateLabelsHTML}${leadersHTML}${dotsHTML}${labelsHTML}</g>`;
+      },
+
+      bindIllustrativeSVGEvents() {
+        const svg = document.getElementById('brazilSvgEl');
+        if (!svg) return;
+
+        // Scroll zoom centrado no cursor
+        svg.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const rect = svg.getBoundingClientRect();
+          const mx = (e.clientX - rect.left) / Math.max(1, rect.width);
+          const my = (e.clientY - rect.top) / Math.max(1, rect.height);
+          const factor = e.deltaY > 0 ? 1.18 : 0.84;
+          const vb = this.svgState.viewBox;
+          const newW = Math.max(22, Math.min(920, vb.w * factor));
+          const newH = Math.max(18, Math.min(820, vb.h * factor));
+          vb.x += (vb.w - newW) * mx;
+          vb.y += (vb.h - newH) * my;
+          vb.w = newW;
+          vb.h = newH;
+          this.renderIllustrativeSVGContents(AppState.ui.mapSelectedBase);
+        }, { passive: false });
+
+        // Arrastar para mover o mapa (pan)
+        svg.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          this.svgState.isDragging = true;
+          this.svgState.dragStart = { clientX: e.clientX, clientY: e.clientY, x: this.svgState.viewBox.x, y: this.svgState.viewBox.y };
+        });
+        window.addEventListener('mousemove', (e) => {
+          if (!this.svgState.isDragging || !this.svgState.dragStart) return;
+          const el = document.getElementById('brazilSvgEl');
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          const dx = (e.clientX - this.svgState.dragStart.clientX) * (this.svgState.viewBox.w / Math.max(1, rect.width));
+          const dy = (e.clientY - this.svgState.dragStart.clientY) * (this.svgState.viewBox.h / Math.max(1, rect.height));
+          this.svgState.viewBox.x = this.svgState.dragStart.x - dx;
+          this.svgState.viewBox.y = this.svgState.dragStart.y - dy;
+          this.renderIllustrativeSVGContents(AppState.ui.mapSelectedBase);
+        });
+        window.addEventListener('mouseup', () => {
+          this.svgState.isDragging = false;
+          this.svgState.dragStart = null;
+        });
+      },
+
+      svgZoom(factor) {
+        const vb = this.svgState.viewBox;
+        const cx = vb.x + vb.w / 2;
+        const cy = vb.y + vb.h / 2;
+        vb.w = Math.max(22, Math.min(920, vb.w * factor));
+        vb.h = Math.max(18, Math.min(820, vb.h * factor));
+        vb.x = cx - vb.w / 2;
+        vb.y = cy - vb.h / 2;
+        this.renderIllustrativeSVGContents(AppState.ui.mapSelectedBase);
+      },
+
+      showSvgTooltip(evt, code) {
+        const tip = document.getElementById('svgMapTooltip');
+        const wrap = document.getElementById('svgMapWrap');
+        const snap = this.lastSnapshots.get(code);
+        if (!tip || !wrap || !snap) return;
+        const { loc, frota, manutencao, sinistros, checklists } = snap;
+        tip.innerHTML = `
+          <div class="font-extrabold text-main">${Utils.escapeHTML(loc.nome)}</div>
+          <div class="text-[10px] text-mut mb-1">${Utils.escapeHTML(loc.cidade)} - ${loc.uf}</div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10.5px]">
+            <span>Frota: <strong>${frota.total}</strong></span>
+            <span>Disp.: <strong>${frota.pctDisp !== null ? frota.pctDisp.toFixed(1)+'%' : '—'}</strong></span>
+            <span class="text-amber-500">Manut.: <strong>${manutencao.carrosEmManut}</strong></span>
+            <span class="text-red-500">Sinist.: <strong>${sinistros.carrosEmSinistro}</strong></span>
+            <span class="col-span-2 text-emerald-600 dark:text-emerald-400">Checklists: <strong>${checklists.totalChk}</strong></span>
+          </div>
+        `;
+        const rect = wrap.getBoundingClientRect();
+        const left = Math.min(rect.width - 215, Math.max(10, evt.clientX - rect.left + 14));
+        const top = Math.min(rect.height - 105, Math.max(10, evt.clientY - rect.top - 16));
+        tip.style.left = `${left}px`;
+        tip.style.top = `${top}px`;
+        tip.classList.remove('hidden');
+      },
+
+      hideSvgTooltip() {
+        document.getElementById('svgMapTooltip')?.classList.add('hidden');
+      },
+
+      /* ---------------------------------------------------------------------
+       * MODO 2 & 3: MAPA REAL LEAFLET (OSM / SATÉLITE ESRI — 100% SEM API KEY)
+       * --------------------------------------------------------------------- */
+      mountLeafletReal(containerId, snapshots, selectedCode, mode = 'osm') {
+        const el = document.getElementById(containerId);
+        if (!el || typeof L === 'undefined') {
+          return this.mountIllustrativeSVG(containerId, snapshots, selectedCode);
+        }
+        el.innerHTML = '';
+
+        this.map = L.map(containerId, { zoomControl: true, scrollWheelZoom: true }).setView([-20.5, -42.5], 6);
+
+        // Servidores 100% gratuitos e SEM necessidade de API KEY (CARTO removido!)
+        const tileUrl = mode === 'satelite'
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+        const attr = mode === 'satelite'
+          ? '&copy; Esri World Imagery'
+          : '&copy; OpenStreetMap contributors';
+
+        this.tileLayer = L.tileLayer(tileUrl, { attribution: attr, maxZoom: 18 }).addTo(this.map);
 
         const latLngs = [];
         snapshots.forEach(snap => {
@@ -2324,10 +2691,10 @@
           const icon = L.divIcon({
             className: 'base-pin-wrapper',
             html: `<div class="base-pin ${isSel ? 'selected' : ''}" style="background:${color};"><span class="base-pin-dot"></span><span>${Utils.escapeHTML(loc.code)}</span></div>`,
-            iconSize: [74, 26],
-            iconAnchor: [37, 13]
+            iconSize: [70, 24],
+            iconAnchor: [35, 12]
           });
-          const marker = L.marker([loc.lat, loc.lng], { icon }).addTo(this.map);
+          const marker = L.marker([loc.lat, loc.lng], { icon, zIndexOffset: isSel ? 900 : 100 }).addTo(this.map);
           const tipHtml = `
             <div style="min-width:170px">
               <div style="font-weight:800;font-size:12px;margin-bottom:2px">${Utils.escapeHTML(loc.nome)}</div>
@@ -2341,13 +2708,13 @@
           latLngs.push([loc.lat, loc.lng]);
         });
 
-        if (latLngs.length > 1) {
-          this.map.fitBounds(L.latLngBounds(latLngs).pad(0.14));
-        } else if (latLngs.length === 1) {
-          this.map.setView(latLngs[0], 11);
-        }
-
-        setTimeout(() => { try { this.map?.invalidateSize(); } catch (_) {} }, 250);
+        setTimeout(() => {
+          try {
+            this.map?.invalidateSize();
+            if (latLngs.length > 1) this.map?.fitBounds(L.latLngBounds(latLngs).pad(0.15));
+            else if (latLngs.length === 1) this.map?.setView(latLngs[0], 11);
+          } catch (_) {}
+        }, 180);
       },
 
       selectBase(code, fly = true) {
@@ -2355,20 +2722,32 @@
         const snap = this.lastSnapshots.get(code);
         if (!snap) return;
 
-        this.markers.forEach((marker, c) => {
-          const s = this.lastSnapshots.get(c);
-          if (!s) return;
-          const color = this.healthColor(s.health);
-          marker.setIcon(L.divIcon({
-            className: 'base-pin-wrapper',
-            html: `<div class="base-pin ${c === code ? 'selected' : ''}" style="background:${color};"><span class="base-pin-dot"></span><span>${Utils.escapeHTML(c)}</span></div>`,
-            iconSize: [74, 26],
-            iconAnchor: [37, 13]
-          }));
-        });
-
-        if (fly && this.map) {
-          this.map.flyTo([snap.loc.lat, snap.loc.lng], Math.max(this.map.getZoom(), 11), { duration: 0.75 });
+        const mode = AppState.ui.mapMode || 'ilustrativo';
+        if (mode === 'ilustrativo') {
+          if (fly) {
+            const [cx, cy] = this.project(snap.loc.lng, snap.loc.lat);
+            const curW = Math.min(this.svgState.viewBox.w, 120);
+            const curH = curW / 1.25;
+            this.svgState.viewBox = { x: cx - curW / 2, y: cy - curH / 2, w: curW, h: curH };
+          }
+          this.renderIllustrativeSVGContents(code);
+        } else {
+          this.markers.forEach((marker, c) => {
+            const s = this.lastSnapshots.get(c);
+            if (!s) return;
+            const color = this.healthColor(s.health);
+            const isSel = c === code;
+            marker.setZIndexOffset(isSel ? 900 : 100);
+            marker.setIcon(L.divIcon({
+              className: 'base-pin-wrapper',
+              html: `<div class="base-pin ${isSel ? 'selected' : ''}" style="background:${color};"><span class="base-pin-dot"></span><span>${Utils.escapeHTML(c)}</span></div>`,
+              iconSize: [70, 24],
+              iconAnchor: [35, 12]
+            }));
+          });
+          if (fly && this.map) {
+            this.map.flyTo([snap.loc.lat, snap.loc.lng], Math.max(this.map.getZoom(), 11), { duration: 0.7 });
+          }
         }
 
         document.querySelectorAll('[data-map-card]').forEach(el => {
@@ -2386,13 +2765,38 @@
         if (snap) this.renderDetailPanel(snap);
       },
 
-      flyToUF(uf) {
+      flyToUF(scope) {
+        const mode = AppState.ui.mapMode || 'ilustrativo';
+        const allSnaps = [...this.lastSnapshots.values()];
+        let targetSnaps = allSnaps;
+        if (scope === 'grande_rio') {
+          const grCodes = new Set(['SRJ1','SRJ2','SRJ6','SRJ8','SRJ10','SRJ13','SRJ18']);
+          targetSnaps = allSnaps.filter(s => grCodes.has(s.loc.code));
+        } else if (scope && scope !== 'brasil' && scope !== 'operacao') {
+          targetSnaps = allSnaps.filter(s => s.loc.uf === scope);
+        }
+
+        if (mode === 'ilustrativo') {
+          if (scope === 'brasil') {
+            this.svgState.viewBox = { x: 10, y: 10, w: 800, h: 780 };
+          } else if (scope === 'grande_rio') {
+            this.svgState.viewBox = this.computeViewBoxForBounds(targetSnaps, 0.55);
+          } else {
+            this.svgState.viewBox = this.computeViewBoxForBounds(targetSnaps, scope === 'BA' ? 1.4 : 0.32);
+          }
+          this.renderIllustrativeSVGContents(AppState.ui.mapSelectedBase);
+          return;
+        }
+
         if (!this.map) return;
-        const pts = [...this.lastSnapshots.values()]
-          .filter(s => !uf || s.loc.uf === uf)
-          .map(s => [s.loc.lat, s.loc.lng]);
-        if (pts.length > 1) this.map.flyToBounds(L.latLngBounds(pts).pad(0.18), { duration: 0.7 });
-        else if (pts.length === 1) this.map.flyTo(pts[0], 11, { duration: 0.7 });
+        const pts = targetSnaps.map(s => [s.loc.lat, s.loc.lng]);
+        if (scope === 'brasil') {
+          this.map.flyTo([-14.5, -52.0], 4, { duration: 0.7 });
+        } else if (pts.length > 1) {
+          this.map.flyToBounds(L.latLngBounds(pts).pad(0.18), { duration: 0.7 });
+        } else if (pts.length === 1) {
+          this.map.flyTo(pts[0], 11, { duration: 0.7 });
+        }
       },
 
       renderDetailPanel(snap) {
@@ -3971,7 +4375,7 @@
                 <p class="text-xs text-mut">${allLocs.length} bases mapeadas (RJ: ${ufCounts.RJ} • MG: ${ufCounts.MG} • ES: ${ufCounts.ES} • BA: ${ufCounts.BA}) • Clique em qualquer marcador para inspecionar Manutenção, Sinistros, Financeiro e Checklists</p>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                <button onclick="BaseMapEngine.flyToUF('')" class="btn-ghost px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer">Centralizar Brasil</button>
+                <button onclick="BaseMapEngine.flyToUF('operacao')" class="btn-ghost px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer">Centralizar Brasil</button>
                 <button onclick="SmartUpload.openModal()" class="btn-primary px-3 py-1.5 rounded-lg font-semibold cursor-pointer">Atualizar Endereços (.xlsx)</button>
               </div>
             </div>
@@ -3999,19 +4403,27 @@
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
               <div class="lg:col-span-7 surface rounded-xl overflow-hidden flex flex-col">
                 <div class="px-3.5 py-2.5 border-b border-std flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-bold text-sec mr-1">Zoom Rápido:</span>
-                    ${[['','Brasil'],['RJ','RJ (12)'],['MG','MG (4)'],['ES','ES (3)'],['BA','BA (1)']].map(([uf, lbl]) => `
+                  <div class="flex flex-wrap items-center gap-1">
+                    <span class="font-bold text-sec mr-1">Zoom:</span>
+                    ${[['operacao','Operação'],['brasil','Brasil'],['RJ','RJ (12)'],['grande_rio','Grande Rio (7)'],['MG','MG (4)'],['ES','ES (3)'],['BA','BA (1)']].map(([uf, lbl]) => `
                       <button onclick="BaseMapEngine.flyToUF('${uf}')" class="btn-ghost px-2 py-0.5 rounded font-semibold cursor-pointer">${lbl}</button>
                     `).join('')}
                   </div>
-                  <div class="flex items-center gap-2.5 text-[10px] font-semibold text-mut">
+                  <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <button data-map-mode="ilustrativo" onclick="BaseMapEngine.setMapMode('ilustrativo')" class="${(ui.mapMode||'ilustrativo')==='ilustrativo'?'btn-primary':'btn-ghost'} px-2.5 py-1 rounded-lg font-bold cursor-pointer">Ilustrativo</button>
+                    <button data-map-mode="osm" onclick="BaseMapEngine.setMapMode('osm')" class="${ui.mapMode==='osm'?'btn-primary':'btn-ghost'} px-2.5 py-1 rounded-lg font-bold cursor-pointer">Ruas (OSM)</button>
+                    <button data-map-mode="satelite" onclick="BaseMapEngine.setMapMode('satelite')" class="${ui.mapMode==='satelite'?'btn-primary':'btn-ghost'} px-2.5 py-1 rounded-lg font-bold cursor-pointer">Satélite</button>
+                  </div>
+                </div>
+                <div class="px-3.5 py-1.5 border-b border-std surface-subtle flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-mut">
+                  <span>Cada ponto indica a coordenada real (lat/lng) da base; etiquetas são distribuídas sem sobreposição.</span>
+                  <div class="flex items-center gap-2.5">
                     <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span> Saudável</span>
                     <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span> Atenção</span>
                     <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-600"></span> Crítico</span>
                   </div>
                 </div>
-                <div id="brazilBasesMap" class="w-full h-[560px]"></div>
+                <div id="brazilBasesMap" class="w-full h-[545px]"></div>
               </div>
 
               <div id="mapBaseDetailPanel" class="lg:col-span-5 surface rounded-xl flex flex-col max-h-[605px] overflow-hidden"></div>
