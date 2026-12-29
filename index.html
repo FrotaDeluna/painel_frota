@@ -2,7 +2,7 @@
 <html lang="pt-BR" translate="no" class="antialiased">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="google" content="notranslate" />
   <title>DeLUNA FleetBI — Plataforma Enterprise de Gestão de Frotas</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23043927%22%2F%3E%3Cg%20transform%3D%22rotate%28-18%2018%2018%29%22%3E%3Crect%20x%3D%229%22%20y%3D%229%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ccircle%20cx%3D%2225%22%20cy%3D%2217%22%20r%3D%223.4%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2225%22%20r%3D%223.4%22%20fill%3D%22%23FFFFFF%22%2F%3E%3C%2Fg%3E%3Crect%20x%3D%2233%22%20y%3D%2215%22%20width%3D%2217%22%20height%3D%2217%22%20rx%3D%222%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ccircle%20cx%3D%2233%22%20cy%3D%2223.5%22%20r%3D%223.4%22%20fill%3D%22%23043927%22%2F%3E%3Ccircle%20cx%3D%2241.5%22%20cy%3D%2232%22%20r%3D%223.4%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%2215%22%20y%3D%2233%22%20width%3D%2217%22%20height%3D%2217%22%20rx%3D%222%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ccircle%20cx%3D%2223.5%22%20cy%3D%2233%22%20r%3D%223.4%22%20fill%3D%22%23043927%22%2F%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2241.5%22%20r%3D%223.4%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%2233%22%20y%3D%2233%22%20width%3D%2217%22%20height%3D%2217%22%20rx%3D%222%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ccircle%20cx%3D%2233%22%20cy%3D%2241.5%22%20r%3D%223.4%22%20fill%3D%22%23043927%22%2F%3E%3Ccircle%20cx%3D%2241.5%22%20cy%3D%2233%22%20r%3D%223.4%22%20fill%3D%22%23043927%22%2F%3E%3C%2Fsvg%3E" />
@@ -101,12 +101,20 @@
     }
 
     * { box-sizing: border-box; }
+    html, body {
+      max-width: 100%;
+      overflow-x: clip;
+      -webkit-tap-highlight-color: transparent;
+    }
     body {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background-color: var(--bg-app);
       color: var(--text-primary);
       transition: background-color 0.2s ease, color 0.2s ease;
     }
+    .grid > * { min-width: 0; }
+    .surface, .surface-subtle { max-width: 100%; }
+    .touch-scroll { -webkit-overflow-scrolling: touch; }
 
     .surface {
       background-color: var(--bg-surface);
@@ -325,6 +333,69 @@
       font-size: 11px;
     }
     .leaflet-tooltip-top.fleet-map-tip::before { border-top-color: var(--border-strong); }
+
+    /* ==================== MOBILE & TABLET RESPONSIVENESS ==================== */
+    @media (max-width: 1023px) {
+      /* No mobile, o menu lateral é sempre drawer completo — nunca fica colapsado em 72px */
+      #sidebar,
+      #sidebar.collapsed {
+        width: min(84vw, 280px) !important;
+        height: 100dvh;
+        max-height: 100dvh;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+      #sidebar.collapsed .sb-label,
+      #sidebar.collapsed .sb-group-title,
+      #sidebar.collapsed .sb-brand-text,
+      #sidebar.collapsed .sb-footer-text,
+      #sidebar.collapsed .sb-badge {
+        display: initial !important;
+      }
+      #sidebar.collapsed .sb-brand-text { display: block !important; }
+      #sidebar.collapsed .nav-item {
+        justify-content: flex-start !important;
+        padding-left: 0.625rem !important;
+        padding-right: 0.625rem !important;
+      }
+      #sidebar.collapsed .nav-item.justify-between {
+        justify-content: space-between !important;
+      }
+      #sidebar .nav-item {
+        padding-top: 0.625rem;
+        padding-bottom: 0.625rem;
+        font-size: 13px;
+      }
+    }
+
+    @media (max-width: 639px) {
+      /* Evita auto-zoom indesejado no iOS Safari ao focar inputs/selects */
+      .ui-input, .ui-select, input[type="text"], input[type="number"], input[type="date"], input[type="password"], select, textarea {
+        font-size: 16px !important;
+        min-height: 38px;
+      }
+      .kpi-card {
+        padding: 11px 12px;
+        border-radius: 11px;
+      }
+      .kpi-card:hover {
+        transform: none;
+      }
+      .saas-table thead th {
+        padding: 8px 10px !important;
+        font-size: 10px !important;
+      }
+      .saas-table tbody td {
+        padding: 8px 10px !important;
+        font-size: 11.5px !important;
+      }
+      main#mainContent h1 {
+        font-size: 1.125rem;
+        line-height: 1.35;
+      }
+      .apexcharts-legend {
+        padding: 0 4px !important;
+      }
+    }
   </style>
 </head>
 <body class="overflow-x-hidden">
@@ -333,7 +404,7 @@
   <input type="file" id="backupFileInput" accept=".json" class="hidden" />
 
   <!-- Global Drag & Drop Overlay -->
-  <div id="globalDropOverlay" class="hidden fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+  <div id="globalDropOverlay" class="hidden fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-6 pointer-events-none">
     <div class="max-w-lg w-full rounded-2xl border-2 border-dashed border-emerald-400 bg-slate-900/95 text-white p-10 text-center shadow-2xl">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-4">
         <i data-lucide="upload-cloud" class="w-8 h-8"></i>
@@ -346,14 +417,14 @@
   </div>
 
   <!-- Toast Container -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 z-[110] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-3 left-3 right-3 sm:left-auto sm:bottom-5 sm:right-5 z-[110] flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"></div>
 
   <!-- Mobile Sidebar Backdrop -->
   <div id="sidebarOverlay" onclick="UI.toggleMobileSidebar(false)" class="hidden fixed inset-0 bg-slate-950/60 z-30 lg:hidden"></div>
 
   <div id="appShell" class="flex min-h-screen w-full relative">
     <!-- ==================== COLLAPSIBLE SIDEBAR (17 MODULES) ==================== -->
-    <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-screen flex flex-col shrink-0 -translate-x-full lg:translate-x-0 shadow-xl select-none">
+    <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-[100dvh] lg:h-screen flex flex-col shrink-0 -translate-x-full lg:translate-x-0 shadow-xl select-none">
       <!-- Brand Header -->
       <div class="h-16 px-4 border-b border-white/10 flex items-center justify-between shrink-0 bg-white dark:bg-[#0D151E]">
         <div class="flex items-center gap-2.5 overflow-hidden">
@@ -477,9 +548,9 @@
     <!-- ==================== MAIN WORKSPACE ==================== -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Topbar -->
-      <header class="sticky top-0 z-20 h-16 surface border-x-0 border-t-0 px-4 lg:px-6 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-3 flex-1 min-w-0">
-          <button onclick="UI.toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-lg btn-ghost">
+      <header class="sticky top-0 z-20 h-14 sm:h-16 surface border-x-0 border-t-0 px-2.5 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+        <div class="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+          <button onclick="UI.toggleMobileSidebar(true)" aria-label="Abrir menu" class="lg:hidden p-2 rounded-lg btn-ghost shrink-0 cursor-pointer">
             <i data-lucide="menu" class="w-4 h-4"></i>
           </button>
 
@@ -489,30 +560,31 @@
           </div>
 
           <!-- Global Search / Command Palette Trigger -->
-          <button onclick="CommandPalette.open()" class="flex-1 max-w-md flex items-center justify-between gap-2 px-3 py-2 rounded-lg ui-input text-left cursor-pointer hover:border-emerald-500/60">
-            <span class="flex items-center gap-2 text-mut truncate">
-              <i data-lucide="search" class="w-4 h-4 shrink-0"></i>
-              <span class="truncate">Buscar placa, base, motorista, OS ou módulo...</span>
+          <button onclick="CommandPalette.open()" class="flex-1 min-w-0 overflow-hidden max-w-md flex items-center justify-between gap-2 px-2.5 sm:px-3 py-2 rounded-lg ui-input text-left cursor-pointer hover:border-emerald-500/60">
+            <span class="flex items-center gap-1.5 sm:gap-2 text-mut min-w-0 truncate text-xs">
+              <i data-lucide="search" class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"></i>
+              <span class="sm:hidden truncate">Buscar...</span>
+              <span class="hidden sm:inline truncate">Buscar placa, base, motorista, OS ou módulo...</span>
             </span>
-            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-200/70 dark:bg-slate-800 text-mut border border-std">Ctrl K</kbd>
+            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-200/70 dark:bg-slate-800 text-mut border border-std shrink-0">Ctrl K</kbd>
           </button>
         </div>
 
         <!-- Topbar Actions -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1 sm:gap-2 shrink-0">
           <!-- Smart Upload Button -->
-          <button onclick="SmartUpload.openModal()" class="btn-primary px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
-            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i>
+          <button onclick="SmartUpload.openModal()" title="Importar planilhas" class="btn-primary p-2 sm:px-3 sm:py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="upload-cloud" class="w-4 h-4 sm:w-3.5 sm:h-3.5"></i>
             <span class="hidden sm:inline">Importar</span>
           </button>
 
           <!-- Export Menu -->
           <div class="relative">
-            <button onclick="UI.toggleExportMenu()" class="btn-ghost px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
-              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <button onclick="UI.toggleExportMenu()" title="Exportar relatórios" class="btn-ghost p-2 sm:px-2.5 sm:py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="download" class="w-4 h-4 sm:w-3.5 sm:h-3.5"></i>
               <span class="hidden md:inline">Exportar</span>
             </button>
-            <div id="exportDropdown" class="hidden absolute right-0 mt-1.5 w-48 rounded-xl surface shadow-xl py-1.5 z-50 text-xs">
+            <div id="exportDropdown" class="hidden absolute right-0 mt-1.5 w-48 max-w-[calc(100vw-1.5rem)] rounded-xl surface shadow-xl py-1.5 z-50 text-xs">
               <button onclick="UI.toggleExportMenu(false); ExportEngine.exportExcel()" class="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer">
                 <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600"></i><span>Relatório Excel (.xlsx)</span>
               </button>
@@ -548,11 +620,11 @@
       </header>
 
       <!-- Main Dynamic Content -->
-      <main id="mainContent" class="flex-1 p-4 lg:p-6 max-w-[1640px] w-full mx-auto"></main>
+      <main id="mainContent" class="flex-1 p-3 sm:p-4 lg:p-6 pb-8 max-w-[1640px] w-full min-w-0 mx-auto"></main>
 
       <!-- Institutional Footer -->
-      <footer class="border-t border-std surface px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-mut">
-        <div class="flex items-center gap-3">
+      <footer class="border-t border-std surface px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-mut text-center sm:text-left">
+        <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 sm:gap-3">
           <div class="bg-[#0B1120] px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center">
             <svg class="h-6 w-auto" viewBox="0 0 360 110" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ACM Intelligence">
               <defs>
@@ -581,47 +653,47 @@
   </div>
 
   <!-- ==================== UNIVERSAL MODAL ==================== -->
-  <div id="appModal" class="hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5">
-    <div class="surface rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
-      <div class="px-5 py-4 border-b border-std flex items-center justify-between bg-[#043927] text-white shrink-0">
-        <div>
-          <h3 id="appModalTitle" class="text-base font-bold">Modal</h3>
-          <p id="appModalSubtitle" class="text-xs text-emerald-200/80 mt-0.5"></p>
+  <div id="appModal" class="hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-5">
+    <div class="surface rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div class="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-std flex items-center justify-between gap-2 bg-[#043927] text-white shrink-0">
+        <div class="min-w-0">
+          <h3 id="appModalTitle" class="text-sm sm:text-base font-bold truncate">Modal</h3>
+          <p id="appModalSubtitle" class="text-[11px] sm:text-xs text-emerald-200/80 mt-0.5 truncate"></p>
         </div>
-        <button onclick="UI.closeModal()" class="p-1.5 rounded-lg text-emerald-100 hover:bg-white/10 cursor-pointer"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <button onclick="UI.closeModal()" class="p-1.5 rounded-lg text-emerald-100 hover:bg-white/10 shrink-0 cursor-pointer"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
-      <div id="appModalBody" class="p-5 overflow-y-auto flex-1 text-sm text-main"></div>
-      <div id="appModalFooter" class="px-5 py-3 border-t border-std surface-subtle flex justify-end gap-2 shrink-0"></div>
+      <div id="appModalBody" class="p-3.5 sm:p-5 overflow-y-auto flex-1 text-sm text-main"></div>
+      <div id="appModalFooter" class="px-3.5 sm:px-5 py-3 border-t border-std surface-subtle flex flex-wrap justify-end gap-2 shrink-0"></div>
     </div>
   </div>
 
   <!-- ==================== COMMAND PALETTE (CTRL+K) ==================== -->
-  <div id="cmdPaletteModal" class="hidden fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-[1px] flex items-start justify-center pt-[10vh] p-4">
+  <div id="cmdPaletteModal" class="hidden fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-[1px] flex items-start justify-center pt-3 sm:pt-[10vh] p-2.5 sm:p-4">
     <div class="surface rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-std">
-      <div class="px-4 py-3 border-b border-std flex items-center gap-3">
+      <div class="px-3.5 sm:px-4 py-3 border-b border-std flex items-center gap-2.5">
         <i data-lucide="search" class="w-4 h-4 text-emerald-500 shrink-0"></i>
-        <input id="cmdPaletteInput" type="text" autocomplete="off" placeholder="Digite uma placa, base, motorista, OS ou nome de página..." class="w-full bg-transparent text-sm text-main focus:outline-none" oninput="CommandPalette.renderResults(this.value)" />
-        <button onclick="CommandPalette.close()" class="text-[11px] font-bold px-2 py-0.5 rounded btn-ghost cursor-pointer">ESC</button>
+        <input id="cmdPaletteInput" type="text" autocomplete="off" placeholder="Placa, base, motorista, OS ou módulo..." class="w-full min-w-0 bg-transparent text-base sm:text-sm text-main focus:outline-none" oninput="CommandPalette.renderResults(this.value)" />
+        <button onclick="CommandPalette.close()" class="text-[11px] font-bold px-2 py-1 rounded btn-ghost shrink-0 cursor-pointer">ESC</button>
       </div>
-      <div id="cmdPaletteResults" class="max-h-[55vh] overflow-y-auto divide-y divide-[var(--border-subtle)] text-xs"></div>
+      <div id="cmdPaletteResults" class="max-h-[65dvh] sm:max-h-[55vh] overflow-y-auto divide-y divide-[var(--border-subtle)] text-xs"></div>
     </div>
   </div>
 
   <!-- ==================== ALERTS SLIDE-OVER DRAWER ==================== -->
   <div id="alertsDrawer" class="hidden fixed inset-0 z-[55] flex justify-end">
     <div onclick="UI.toggleAlertsDrawer(false)" class="fixed inset-0 bg-slate-950/55"></div>
-    <div class="relative z-10 w-full max-w-lg surface h-full flex flex-col shadow-2xl">
-      <div class="px-5 py-4 border-b border-std flex items-center justify-between bg-[#043927] text-white">
-        <div>
-          <h3 class="text-sm font-bold flex items-center gap-2"><i data-lucide="bell-ring" class="w-4 h-4 text-emerald-300"></i> Central de Alertas Inteligentes</h3>
-          <p class="text-[11px] text-emerald-200/80">Níveis Crítico, Alto, Médio e Baixo</p>
+    <div class="relative z-10 w-[94vw] sm:w-full max-w-lg surface h-[100dvh] flex flex-col shadow-2xl">
+      <div class="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-std flex items-center justify-between gap-2 bg-[#043927] text-white shrink-0">
+        <div class="min-w-0">
+          <h3 class="text-sm font-bold flex items-center gap-2 truncate"><i data-lucide="bell-ring" class="w-4 h-4 text-emerald-300 shrink-0"></i> <span class="truncate">Central de Alertas</span></h3>
+          <p class="text-[11px] text-emerald-200/80 truncate">Crítico, Alto, Médio e Baixo</p>
         </div>
-        <div class="flex items-center gap-2">
-          <button onclick="NotificationService.openNotificationModal()" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-semibold cursor-pointer">Enviar E-mail</button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="NotificationService.openNotificationModal()" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-semibold cursor-pointer">E-mail</button>
           <button onclick="UI.toggleAlertsDrawer(false)" class="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
         </div>
       </div>
-      <div id="alertsDrawerBody" class="flex-1 overflow-y-auto p-4 space-y-3 text-xs"></div>
+      <div id="alertsDrawerBody" class="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 text-xs"></div>
     </div>
   </div>
 
@@ -1397,6 +1469,9 @@
         }
         el.innerHTML = '';
         const t = this.baseTheme();
+        const isMob = window.innerWidth < 640;
+        const userChart = userConfig.chart || {};
+        const mobHeight = isMob && userChart.height && userChart.height > 270 ? Math.max(230, userChart.height - 50) : userChart.height;
         const cfg = {
           colors: this.palette(),
           ...userConfig,
@@ -1405,8 +1480,20 @@
             background: 'transparent',
             foreColor: t.foreColor,
             toolbar: { show: false },
-            animations: { enabled: true, speed: 320 },
-            ...(userConfig.chart || {})
+            animations: { enabled: !isMob, speed: 280 },
+            ...userChart,
+            ...(mobHeight ? { height: mobHeight } : {})
+          },
+          xaxis: {
+            ...(userConfig.xaxis || {}),
+            labels: {
+              ...(userConfig.xaxis?.labels || {}),
+              style: { fontSize: isMob ? '10px' : '11px', ...(userConfig.xaxis?.labels?.style || {}) }
+            }
+          },
+          legend: {
+            fontSize: isMob ? '10px' : '11px',
+            ...(userConfig.legend || {})
           },
           theme: { mode: t.mode },
           grid: {
@@ -1439,12 +1526,13 @@
           host.innerHTML = `<div class="p-8 text-center text-xs text-mut">${Utils.escapeHTML(emptyText)}</div>`;
           return;
         }
-        const state = { columns, rows: safeRows, rowHeight, height, onRowClick };
+        const effHeight = window.innerWidth < 640 ? Math.min(height, 360) : height;
+        const state = { columns, rows: safeRows, rowHeight, height: effHeight, onRowClick };
         this.registry.set(containerId, state);
 
         host.innerHTML = `
-          <div class="overflow-x-auto">
-            <div id="${containerId}_scroll" class="overflow-y-auto relative" style="max-height:${height}px">
+          <div class="w-full min-w-0">
+            <div id="${containerId}_scroll" class="overflow-auto touch-scroll relative" style="max-height:${effHeight}px">
               <table class="w-full text-xs text-left saas-table border-collapse">
                 <thead class="sticky top-0 z-10">
                   <tr>${columns.map(c => `<th class="px-3 py-2.5 whitespace-nowrap ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}">${c.label}</th>`).join('')}</tr>
@@ -1452,9 +1540,10 @@
                 <tbody id="${containerId}_body"></tbody>
               </table>
             </div>
-            <div class="px-3 py-1.5 text-[10px] text-mut border-t border-std flex items-center justify-between surface-subtle">
-              <span>Tabela virtualizada • <strong>${Utils.formatNumber(safeRows.length)}</strong> linha(s)</span>
-              <span>Renderização sob demanda (60fps)</span>
+            <div class="px-3 py-1.5 text-[10px] text-mut border-t border-std flex items-center justify-between gap-2 surface-subtle">
+              <span><strong>${Utils.formatNumber(safeRows.length)}</strong> linha(s)</span>
+              <span class="sm:hidden text-emerald-600 dark:text-emerald-400 font-semibold">← deslize tabela →</span>
+              <span class="hidden sm:inline">Tabela virtualizada (60fps)</span>
             </div>
           </div>
         `;
@@ -2495,15 +2584,18 @@
             </div>
 
             <!-- Rosa dos Ventos Discreta -->
-            <div class="absolute top-3 right-3 z-10 w-10 h-10 rounded-full surface flex flex-col items-center justify-center text-[9px] font-extrabold text-mut shadow-xs pointer-events-none opacity-85">
+            <div class="absolute top-3 right-3 z-10 w-10 h-10 rounded-full surface flex flex-col items-center justify-center text-[9px] font-extrabold text-mut shadow-sm pointer-events-none opacity-85">
               <span class="text-emerald-600 dark:text-emerald-400 leading-none">N</span>
               <span class="text-[8px] leading-none">▲</span>
               <span class="text-[7px] opacity-60 leading-none">S</span>
             </div>
 
             <!-- Badge Informativo -->
-            <div class="absolute bottom-2.5 left-3 z-10 px-2.5 py-1 rounded-lg surface text-[10px] font-semibold text-mut shadow-xs pointer-events-none">
+            <div class="hidden sm:block absolute bottom-2.5 left-3 z-10 px-2.5 py-1 rounded-lg surface text-[10px] font-semibold text-mut shadow-sm pointer-events-none">
               Mapa Ilustrativo Vetorial • Coordenadas Geográficas Reais (WGS84) • Arraste ou role para zoom
+            </div>
+            <div class="sm:hidden absolute bottom-2 left-2 z-10 px-2 py-0.5 rounded-md surface text-[9.5px] font-semibold text-mut shadow-sm pointer-events-none">
+              Toque em uma base para ver detalhes
             </div>
 
             <!-- Tooltip Flutuante -->
@@ -2673,7 +2765,7 @@
         });
 
         svg.addEventListener('touchstart', (e) => {
-          if (e.touches?.length === 1) {
+          if (e.touches?.length === 1 && !e.target.closest('g[onclick], circle[onclick]')) {
             const t = e.touches[0];
             this.svgState.isDragging = true;
             this.svgState.dragStart = { clientX: t.clientX, clientY: t.clientY, x: this.svgState.viewBox.x, y: this.svgState.viewBox.y };
@@ -2847,6 +2939,9 @@
         });
 
         this.renderDetailPanel(snap);
+        if (fly && window.innerWidth < 1024) {
+          document.getElementById('mapBaseDetailPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
       },
 
       setDetailTab(tab) {
@@ -3086,7 +3181,7 @@
               <strong class="text-main">Endereço:</strong> ${Utils.escapeHTML(loc.endereco)}
             </div>
             ${(loc.gerente || loc.coordenador || loc.focalFrota) ? `
-              <div class="grid ${loc.focalFrota ? 'grid-cols-3' : (loc.coordenador ? 'grid-cols-2' : 'grid-cols-1')} gap-1.5 text-[10.5px]">
+              <div class="grid ${loc.focalFrota ? 'grid-cols-2 sm:grid-cols-3' : (loc.coordenador ? 'grid-cols-2' : 'grid-cols-1')} gap-1.5 text-[10.5px]">
                 ${loc.gerente ? `<div class="px-2.5 py-1.5 rounded-lg surface-subtle"><div class="text-[9px] font-bold uppercase text-mut">Gerente</div><div class="font-bold text-main truncate">${Utils.escapeHTML(loc.gerente)}</div></div>` : ''}
                 ${loc.coordenador ? `<div class="px-2.5 py-1.5 rounded-lg surface-subtle"><div class="text-[9px] font-bold uppercase text-mut">Coordenador</div><div class="font-bold text-main truncate">${Utils.escapeHTML(loc.coordenador)}</div></div>` : ''}
                 ${loc.focalFrota ? `<div class="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30"><div class="text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Focal de Frota</div><div class="font-extrabold text-emerald-700 dark:text-emerald-300 truncate">${Utils.escapeHTML(loc.focalFrota)}</div></div>` : ''}
@@ -3110,9 +3205,9 @@
             </div>
           </div>
           <div class="p-4 flex-1 overflow-y-auto">${tabHTML}</div>
-          <div class="px-4 py-2.5 border-t border-std surface-subtle flex items-center justify-between gap-2 text-[11px]">
-            <span class="text-mut">Coords: ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}</span>
-            <button onclick="Views.setGlobalFilter('base', '${Utils.escapeHTML(loc.code)}'); Router.go('dashboard');" class="btn-primary px-3 py-1.5 rounded-lg font-semibold cursor-pointer">Filtrar Dashboard por ${Utils.escapeHTML(loc.code)} →</button>
+          <div class="px-4 py-2.5 border-t border-std surface-subtle flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 text-[11px]">
+            <span class="text-mut text-center sm:text-left">Coords: ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}</span>
+            <button onclick="Views.setGlobalFilter('base', '${Utils.escapeHTML(loc.code)}'); Router.go('dashboard');" class="btn-primary px-3 py-2 sm:py-1.5 rounded-lg font-semibold text-center cursor-pointer">Filtrar Dashboard por ${Utils.escapeHTML(loc.code)} →</button>
           </div>
         `;
         if (window.lucide) lucide.createIcons();
@@ -4020,6 +4115,7 @@
       toggleMobileSidebar(open) {
         document.getElementById('sidebar').classList.toggle('-translate-x-full', !open);
         document.getElementById('sidebarOverlay').classList.toggle('hidden', !open);
+        document.body.style.overflow = open ? 'hidden' : '';
       },
       toggleExportMenu(force) {
         const dd = document.getElementById('exportDropdown');
@@ -4098,9 +4194,9 @@
         if (!mc) return;
         mc.innerHTML = `
           <div class="space-y-5 view-enter">
-            <div class="flex items-center justify-between">
-              <div class="space-y-2"><div class="skeleton h-6 w-64"></div><div class="skeleton h-3 w-80"></div></div>
-              <div class="skeleton h-9 w-36"></div>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-2 max-w-full"><div class="skeleton h-6 w-48 sm:w-64 max-w-full"></div><div class="skeleton h-3 w-56 sm:w-80 max-w-full"></div></div>
+              <div class="skeleton h-9 w-28 sm:w-36"></div>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               ${Array(10).fill('<div class="kpi-card space-y-2"><div class="skeleton h-3 w-24"></div><div class="skeleton h-7 w-20"></div><div class="skeleton h-3 w-28"></div></div>').join('')}
@@ -4115,10 +4211,10 @@
       },
       kpi(label, value, sub = '', accent = 'text-[#043927] dark:text-emerald-400', clickAttr = '') {
         return `
-          <div ${clickAttr} class="kpi-card ${clickAttr ? 'cursor-pointer' : ''} flex flex-col justify-between">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-mut truncate" title="${Utils.escapeHTML(label)}">${label}</div>
-            <div class="text-xl font-extrabold mt-1 ${accent} truncate">${value}</div>
-            <div class="text-[10px] text-mut mt-1 truncate" title="${Utils.escapeHTML(String(sub).replace(/<[^>]+>/g,''))}">${sub}</div>
+          <div ${clickAttr} class="kpi-card ${clickAttr ? 'cursor-pointer' : ''} flex flex-col justify-between min-w-0">
+            <div class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-mut truncate" title="${Utils.escapeHTML(label)}">${label}</div>
+            <div class="text-base sm:text-xl font-extrabold mt-1 ${accent} truncate">${value}</div>
+            <div class="text-[9.5px] sm:text-[10px] text-mut mt-1 truncate" title="${Utils.escapeHTML(String(sub).replace(/<[^>]+>/g,''))}">${sub}</div>
           </div>
         `;
       },
@@ -4218,11 +4314,11 @@
                 <h1 class="text-xl font-extrabold text-main tracking-tight">Dashboard Executivo</h1>
                 <p class="text-xs text-mut">Visão consolidada 360° da frota • Data Ref: <strong>${Utils.formatDateBR(st.refDate)}</strong></p>
               </div>
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <select onchange="Views.setGlobalFilter('refDate', this.value)" class="ui-select px-2.5 py-1.5 font-semibold">
+              <div class="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+                <select onchange="Views.setGlobalFilter('refDate', this.value)" class="ui-select px-2.5 py-1.5 font-semibold flex-1 sm:flex-none">
                   ${refDates.map(d => `<option value="${d}" ${st.refDate===d?'selected':''}>Ref: ${Utils.formatDateBR(d)}</option>`).join('') || `<option value="">Hoje</option>`}
                 </select>
-                <select onchange="Views.setGlobalFilter('base', this.value)" class="ui-select px-2.5 py-1.5">
+                <select onchange="Views.setGlobalFilter('base', this.value)" class="ui-select px-2.5 py-1.5 flex-1 sm:flex-none">
                   <option value="">Todas as Bases</option>
                   ${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${AppState.filters.base===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}
                 </select>
@@ -4479,24 +4575,25 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-              <div class="col-span-2 surface rounded-xl p-3 flex flex-wrap gap-2 items-center">
-                <select onchange="Views.setUI('mapUF', this.value)" class="ui-select px-2.5 py-1.5 flex-1">
-                  <option value="">Todos Estados (${allLocs.length})</option>
-                  ${Object.entries(ufCounts).filter(([,c]) => c > 0).map(([uf, c]) => `<option value="${uf}" ${ui.mapUF===uf?'selected':''}>${uf} (${c} bases)</option>`).join('')}
-                </select>
-                <select onchange="Views.setUI('mapHealth', this.value)" class="ui-select px-2.5 py-1.5 flex-1">
-                  <option value="">Todos Faróis</option>
-                  <option value="saudavel" ${ui.mapHealth==='saudavel'?'selected':''}>Saudável</option>
-                  <option value="atencao" ${ui.mapHealth==='atencao'?'selected':''}>Atenção</option>
-                  <option value="critico" ${ui.mapHealth==='critico'?'selected':''}>Crítico</option>
-                </select>
-                <select onchange="Views.setUI('mapGerente', this.value)" class="ui-select px-2.5 py-1.5 flex-1">
-                  <option value="">Todos Gerentes</option>
-                  ${gerentesOpt.map(g => `<option value="${Utils.escapeHTML(g)}" ${ui.mapGerente===g?'selected':''}>Ger.: ${Utils.escapeHTML(g)}</option>`).join('')}
-                </select>
-                <input id="mapSearchInp" type="text" value="${Utils.escapeHTML(ui.mapSearch)}" oninput="Views.setUI('mapSearch', this.value, 'mapSearchInp')" placeholder="Buscar base, cidade, gerente, coord. ou focal..." class="ui-input px-2.5 py-1.5 w-full"/>
-              </div>
+            <div class="surface rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+              <select onchange="Views.setUI('mapUF', this.value)" class="ui-select px-2.5 py-2 w-full">
+                <option value="">Todos Estados (${allLocs.length})</option>
+                ${Object.entries(ufCounts).filter(([,c]) => c > 0).map(([uf, c]) => `<option value="${uf}" ${ui.mapUF===uf?'selected':''}>${uf} (${c} bases)</option>`).join('')}
+              </select>
+              <select onchange="Views.setUI('mapHealth', this.value)" class="ui-select px-2.5 py-2 w-full">
+                <option value="">Todos Faróis</option>
+                <option value="saudavel" ${ui.mapHealth==='saudavel'?'selected':''}>Saudável</option>
+                <option value="atencao" ${ui.mapHealth==='atencao'?'selected':''}>Atenção</option>
+                <option value="critico" ${ui.mapHealth==='critico'?'selected':''}>Crítico</option>
+              </select>
+              <select onchange="Views.setUI('mapGerente', this.value)" class="ui-select px-2.5 py-2 w-full">
+                <option value="">Todos Gerentes</option>
+                ${gerentesOpt.map(g => `<option value="${Utils.escapeHTML(g)}" ${ui.mapGerente===g?'selected':''}>Ger.: ${Utils.escapeHTML(g)}</option>`).join('')}
+              </select>
+              <input id="mapSearchInp" type="text" value="${Utils.escapeHTML(ui.mapSearch)}" oninput="Views.setUI('mapSearch', this.value, 'mapSearchInp')" placeholder="Buscar base, cidade, gerente, coord. ou focal..." class="ui-input px-2.5 py-2 w-full"/>
+            </div>
+
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               ${UI.kpi('Em Manutenção', `${totMan} carros`, 'Nas bases filtradas', 'text-amber-600 dark:text-amber-400')}
               ${UI.kpi('Em Sinistros', `${totSin} carros`, 'Ocorrências abertas', 'text-red-600 dark:text-red-400')}
               ${UI.kpi('Financ. + Comb.', Utils.formatCompactCurrency(totFin), 'Total nas bases visíveis', 'text-sky-600 dark:text-sky-400')}
@@ -4526,14 +4623,14 @@
                     <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-600"></span> Crítico</span>
                   </div>
                 </div>
-                <div id="brazilBasesMap" class="w-full h-[545px]"></div>
+                <div id="brazilBasesMap" class="w-full h-[340px] sm:h-[440px] lg:h-[545px]"></div>
               </div>
 
-              <div id="mapBaseDetailPanel" class="lg:col-span-5 surface rounded-xl flex flex-col max-h-[605px] overflow-hidden"></div>
+              <div id="mapBaseDetailPanel" class="lg:col-span-5 surface rounded-xl flex flex-col lg:max-h-[605px] overflow-hidden"></div>
             </div>
 
             <div class="surface rounded-xl p-4">
-              <div class="flex items-center justify-between mb-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h3 class="text-xs font-bold uppercase text-sec">Diretório Rápido de Bases (${filteredSnaps.length}) — Clique para localizar no mapa</h3>
                 <button onclick="ExportEngine.exportCSV(BaseMapEngine.getAllLocations().map(l => ({ Codigo: l.code, Nome: l.nome, Cidade: l.cidade, UF: l.uf, CEP: l.cep, Endereco: l.endereco, Gerente: l.gerente || '', Coordenador: l.coordenador || '', Focal_de_Frota: l.focalFrota || '', Latitude: l.lat, Longitude: l.lng })), 'DeLUNA_Enderecos_Liderancas_MELI.csv')" class="btn-ghost px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer">Exportar CSV</button>
               </div>
@@ -4754,7 +4851,7 @@
                   <option value="">${isW?'Até: Sem 49':'Até: Nov/26'}</option>
                   ${(isW ? weekOpts : monthOpts).map(x => `<option value="${isW?x.w:x.m}" ${String(isW?ui.fuelWeekTo:ui.fuelMonthTo)===String(isW?x.w:x.m)?'selected':''}>${x.label}</option>`).join('')}
                 </select>
-                <input id="fuelSearchInp" type="text" value="${Utils.escapeHTML(ui.fuelSearch)}" oninput="Views.setUI('fuelSearch', this.value, 'fuelSearchInp')" placeholder="Buscar placa, modelo, motorista..." class="ui-input px-3 py-2"/>
+                <input id="fuelSearchInp" type="text" value="${Utils.escapeHTML(ui.fuelSearch)}" oninput="Views.setUI('fuelSearch', this.value, 'fuelSearchInp')" placeholder="Buscar placa, modelo, motorista..." class="ui-input px-3 py-2 col-span-2 sm:col-span-1"/>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 max-h-20 overflow-y-auto pt-1">
                 <button onclick="AppState.ui.fuelSelectedBases=[]; App.renderCurrentPage();" class="px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${selBases.length===0?'btn-primary':'btn-ghost'}">Todas (${allBases.length})</button>
@@ -5023,8 +5120,8 @@
               <select onchange="Views.setUI('maintBase', this.value)" class="ui-select px-2.5 py-2"><option value="">Todas as Bases</option>${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.maintBase===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}</select>
               <select onchange="Views.setUI('maintCategoria', this.value)" class="ui-select px-2.5 py-2"><option value="">Todas Categorias</option>${cats.map(c => `<option value="${c}" ${ui.maintCategoria===c?'selected':''}>${c} (${catCounts[c]})</option>`).join('')}</select>
               <select onchange="Views.setUI('maintOficina', this.value)" class="ui-select px-2.5 py-2"><option value="">Todas Oficinas</option>${ofiOpt.map(of => `<option value="${Utils.escapeHTML(of)}" ${ui.maintOficina===of?'selected':''}>${Utils.escapeHTML(of)}</option>`).join('')}</select>
-              <input id="mSearchInp" type="text" value="${Utils.escapeHTML(ui.maintSearch)}" oninput="Views.setUI('maintSearch', this.value, 'mSearchInp')" placeholder="Placa, OS, problema..." class="ui-input px-3 py-2"/>
-              <button onclick="AppState.ui.maintBase='';AppState.ui.maintCategoria='';AppState.ui.maintOficina='';AppState.ui.maintSearch='';AppState.ui.maintBucket='';App.renderCurrentPage();" class="btn-ghost px-3 py-2 rounded-lg font-semibold cursor-pointer">Limpar Filtros</button>
+              <input id="mSearchInp" type="text" value="${Utils.escapeHTML(ui.maintSearch)}" oninput="Views.setUI('maintSearch', this.value, 'mSearchInp')" placeholder="Placa, OS, problema..." class="ui-input px-3 py-2 col-span-2 sm:col-span-1"/>
+              <button onclick="AppState.ui.maintBase='';AppState.ui.maintCategoria='';AppState.ui.maintOficina='';AppState.ui.maintSearch='';AppState.ui.maintBucket='';App.renderCurrentPage();" class="btn-ghost px-3 py-2 rounded-lg font-semibold cursor-pointer col-span-2 sm:col-span-1">Limpar Filtros</button>
             </div>
 
             <!-- 6 Cards Dinâmicos: Manutenção, Sinistros, 1 Dia, 3 Dias, 1 Semana, 1 Mês -->
@@ -5182,9 +5279,9 @@
 
             <!-- Filtros + 4 Cards Obrigatórios (Pendentes, Vencidos, Conformes, Não Conformes) -->
             <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
-              <div class="col-span-2 surface rounded-xl p-3 flex flex-wrap gap-2 items-center">
-                <select onchange="Views.setUI('chkBase', this.value)" class="ui-select px-2.5 py-1.5 flex-1"><option value="">Todas as Bases</option>${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.chkBase===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}</select>
-                <select onchange="Views.setUI('chkContexto', this.value)" class="ui-select px-2.5 py-1.5 flex-1"><option value="">Todos Contextos</option>${ctxOpt.map(c => `<option value="${Utils.escapeHTML(c)}" ${ui.chkContexto===c?'selected':''}>${Utils.escapeHTML(c)}</option>`).join('')}</select>
+              <div class="col-span-2 sm:col-span-6 lg:col-span-2 surface rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                <select onchange="Views.setUI('chkBase', this.value)" class="ui-select px-2.5 py-1.5 w-full"><option value="">Todas as Bases</option>${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.chkBase===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}</select>
+                <select onchange="Views.setUI('chkContexto', this.value)" class="ui-select px-2.5 py-1.5 w-full"><option value="">Todos Contextos</option>${ctxOpt.map(c => `<option value="${Utils.escapeHTML(c)}" ${ui.chkContexto===c?'selected':''}>${Utils.escapeHTML(c)}</option>`).join('')}</select>
               </div>
               ${UI.kpi('Pendentes (Sem Chk)', s.pendentes, 'Nunca inspecionadas', 'text-amber-600 dark:text-amber-400')}
               ${UI.kpi('Vencidos (>1 dia)', s.vencidos, `Ref: ${Utils.formatDateBR(pData.refISO)}`, 'text-red-600 dark:text-red-400')}
@@ -5324,8 +5421,8 @@
               <select onchange="Views.setUI('bipBase', this.value)" class="ui-select px-2.5 py-2"><option value="">Todas as Bases</option>${basesOpt.map(b => `<option value="${Utils.escapeHTML(b)}" ${ui.bipBase===b?'selected':''}>${Utils.escapeHTML(b)}</option>`).join('')}</select>
               <select onchange="Views.setUI('bipFarol', this.value)" class="ui-select px-2.5 py-2"><option value="">Todos Faróis</option><option value="verde" ${ui.bipFarol==='verde'?'selected':''}>Verde (Normal)</option><option value="amarelo" ${ui.bipFarol==='amarelo'?'selected':''}>Amarelo (Atenção)</option><option value="vermelho" ${ui.bipFarol==='vermelho'?'selected':''}>Vermelho (Crítico)</option><option value="manutencao" ${ui.bipFarol==='manutencao'?'selected':''}>Em Manutenção</option></select>
               <select onchange="Views.setUI('bipMotivo', this.value)" class="ui-select px-2.5 py-2"><option value="">Todos os Motivos</option><option value="ocioso" ${ui.bipMotivo==='ocioso'?'selected':''}>Placas Ociosas</option><option value="sem_rota_meli" ${ui.bipMotivo==='sem_rota_meli'?'selected':''}>Sem Rota MELI</option><option value="absenteismo" ${ui.bipMotivo==='absenteismo'?'selected':''}>Absenteísmo</option><option value="sem_motorista" ${ui.bipMotivo==='sem_motorista'?'selected':''}>Sem Motorista</option><option value="rotatividade" ${ui.bipMotivo==='rotatividade'?'selected':''}>Alta Rotatividade</option><option value="manutencao" ${ui.bipMotivo==='manutencao'?'selected':''}>Em Manutenção</option></select>
-              <input id="bipSearchInp" type="text" value="${Utils.escapeHTML(ui.bipSearch)}" oninput="Views.setUI('bipSearch', this.value, 'bipSearchInp')" placeholder="Placa, motorista, rota..." class="ui-input px-3 py-2"/>
-              <button onclick="AppState.ui.bipBase='';AppState.ui.bipFarol='';AppState.ui.bipMotivo='';AppState.ui.bipSearch='';App.renderCurrentPage();" class="btn-ghost px-3 py-2 rounded-lg font-semibold cursor-pointer">Limpar</button>
+              <input id="bipSearchInp" type="text" value="${Utils.escapeHTML(ui.bipSearch)}" oninput="Views.setUI('bipSearch', this.value, 'bipSearchInp')" placeholder="Placa, motorista, rota..." class="ui-input px-3 py-2 col-span-2 sm:col-span-1"/>
+              <button onclick="AppState.ui.bipBase='';AppState.ui.bipFarol='';AppState.ui.bipMotivo='';AppState.ui.bipSearch='';App.renderCurrentPage();" class="btn-ghost px-3 py-2 rounded-lg font-semibold cursor-pointer col-span-2 sm:col-span-1">Limpar</button>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -5645,9 +5742,9 @@
           <div class="space-y-5 view-enter">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><h1 class="text-xl font-extrabold text-main">Locadoras &amp; Farol SLA</h1><p class="text-xs text-mut">Controle de cumprimento de SLA (Preventiva ${AppState.settings.slaPreventivaDias}d • Corretiva ${AppState.settings.slaCorretivaDias}d • Sinistro ${AppState.settings.slaSinistroDias}d), carro reserva e glosas</p></div>
-              <div class="flex gap-2 text-xs">
-                <select onchange="Views.setUI('slaLocadora', this.value)" class="ui-select px-2.5 py-1.5"><option value="">Todas Locadoras</option>${sla.locadoras.map(l => `<option value="${Utils.escapeHTML(l.locadora)}" ${ui.slaLocadora===l.locadora?'selected':''}>${Utils.escapeHTML(l.locadora)}</option>`).join('')}</select>
-                <select onchange="Views.setUI('slaFarol', this.value)" class="ui-select px-2.5 py-1.5"><option value="">Todos Faróis</option><option value="Vencido" ${ui.slaFarol==='Vencido'?'selected':''}>Vencido</option><option value="Alerta" ${ui.slaFarol==='Alerta'?'selected':''}>Alerta</option><option value="No Prazo" ${ui.slaFarol==='No Prazo'?'selected':''}>No Prazo</option></select>
+              <div class="flex flex-wrap gap-2 text-xs w-full sm:w-auto">
+                <select onchange="Views.setUI('slaLocadora', this.value)" class="ui-select px-2.5 py-1.5 flex-1 sm:flex-none"><option value="">Todas Locadoras</option>${sla.locadoras.map(l => `<option value="${Utils.escapeHTML(l.locadora)}" ${ui.slaLocadora===l.locadora?'selected':''}>${Utils.escapeHTML(l.locadora)}</option>`).join('')}</select>
+                <select onchange="Views.setUI('slaFarol', this.value)" class="ui-select px-2.5 py-1.5 flex-1 sm:flex-none"><option value="">Todos Faróis</option><option value="Vencido" ${ui.slaFarol==='Vencido'?'selected':''}>Vencido</option><option value="Alerta" ${ui.slaFarol==='Alerta'?'selected':''}>Alerta</option><option value="No Prazo" ${ui.slaFarol==='No Prazo'?'selected':''}>No Prazo</option></select>
               </div>
             </div>
 
@@ -5772,7 +5869,7 @@
           <div class="space-y-5 view-enter">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><h1 class="text-xl font-extrabold text-main">Gestão de Motoristas</h1><p class="text-xs text-mut">Performance cruzada de condutores: placas vinculadas, checklists, consumo médio e sinistros</p></div>
-              <input id="drvSearchInp" type="text" value="${Utils.escapeHTML(ui.driverSearch)}" oninput="Views.setUI('driverSearch', this.value, 'drvSearchInp')" placeholder="Buscar motorista, placa ou base..." class="ui-input px-3 py-2 w-64"/>
+              <input id="drvSearchInp" type="text" value="${Utils.escapeHTML(ui.driverSearch)}" oninput="Views.setUI('driverSearch', this.value, 'drvSearchInp')" placeholder="Buscar motorista, placa ou base..." class="ui-input px-3 py-2 w-full sm:w-64"/>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
               ${UI.kpi('Motoristas Ativos', rows.filter(r => r.motorista !== 'Sem Motorista').length, 'Com placa vinculada', 'text-main')}
@@ -5918,8 +6015,8 @@
           <div class="space-y-5 view-enter">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><h1 class="text-xl font-extrabold text-main">Auditoria do Sistema</h1><p class="text-xs text-mut">Trilha completa de todas as importações, edições, alterações de SLA, metas e exportações</p></div>
-              <div class="flex items-center gap-2">
-                <input id="audSearchInp" type="text" value="${Utils.escapeHTML(ui.auditSearch)}" oninput="Views.setUI('auditSearch', this.value, 'audSearchInp')" placeholder="Filtrar logs..." class="ui-input px-3 py-2 w-60"/>
+              <div class="flex items-center gap-2 w-full sm:w-auto">
+                <input id="audSearchInp" type="text" value="${Utils.escapeHTML(ui.auditSearch)}" oninput="Views.setUI('auditSearch', this.value, 'audSearchInp')" placeholder="Filtrar logs..." class="ui-input px-3 py-2 flex-1 sm:w-60 min-w-0"/>
                 <button onclick="ExportEngine.exportCSV(AppState.auditLogs, 'DeLUNA_Auditoria.csv')" class="btn-ghost px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer">CSV</button>
               </div>
             </div>
@@ -5954,12 +6051,12 @@
 
             <div class="surface rounded-xl p-5 space-y-4 text-xs">
               <h2 class="text-sm font-bold text-main border-b border-std pb-2">Metas Operacionais, SLA &amp; Orçamento</h2>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                 <div><label class="block font-bold text-sec mb-1">Meta Disponib. (%)</label><input id="cfgMeta" type="number" step="0.5" value="${s.metaDisponibilidade}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">SLA Preventiva (d)</label><input id="cfgSlaPrev" type="number" value="${s.slaPreventivaDias}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">SLA Corretiva (d)</label><input id="cfgSlaCorr" type="number" value="${s.slaCorretivaDias}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">SLA Sinistro (d)</label><input id="cfgSlaSin" type="number" value="${s.slaSinistroDias}" class="w-full px-3 py-2 ui-input"/></div>
-                <div class="col-span-2"><label class="block font-bold text-sec mb-1">Orçamento Mensal Previsto (R$)</label><input id="cfgOrc" type="number" step="1000" value="${s.orcamentoMensalPrevisto}" class="w-full px-3 py-2 ui-input"/></div>
+                <div class="sm:col-span-2"><label class="block font-bold text-sec mb-1">Orçamento Mensal Previsto (R$)</label><input id="cfgOrc" type="number" step="1000" value="${s.orcamentoMensalPrevisto}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">Alerta Oficina (d)</label><input id="cfgAltD" type="number" value="${s.alertaDiasAtencao}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">Validade Chk (d)</label><input id="cfgChkD" type="number" value="${s.checklistValidadeRotinaDias}" class="w-full px-3 py-2 ui-input"/></div>
               </div>
@@ -6034,7 +6131,7 @@
 
             <!-- Assistente Interativo sobre os Dados da Frota -->
             <div class="surface rounded-xl p-4 space-y-3">
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-col sm:flex-row gap-2">
                 <input id="aiQueryInp" type="text" value="${Utils.escapeHTML(ui.aiQuery)}" onkeydown="if(event.key==='Enter') Views.setUI('aiQuery', this.value)" placeholder="Pergunte à IA Fleet (ex: 'aumento de consumo', 'pior locadora SLA', 'oficinas lentas', 'bipagem MELI')..." class="flex-1 ui-input px-3.5 py-2.5 text-xs"/>
                 <button onclick="Views.setUI('aiQuery', document.getElementById('aiQueryInp').value)" class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer">Analisar</button>
               </div>
