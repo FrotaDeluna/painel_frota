@@ -534,13 +534,13 @@
 
       <!-- Sidebar Footer -->
       <div class="p-3 border-t border-white/10 bg-black/20 text-[11px] text-emerald-100/80 shrink-0">
-        <div class="flex items-center justify-between gap-2">
-          <span class="sb-footer-text font-medium">Banco Local</span>
-          <span id="sidebarCloudBadge" class="flex items-center gap-1.5 text-emerald-400 font-semibold text-[10px]">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-            <span class="sb-footer-text">IndexedDB v6</span>
+        <button type="button" onclick="Router.go('configuracoes')" title="Ver status e configurações do banco de dados" class="w-full flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90">
+          <span class="sb-footer-text font-medium">Banco de Dados</span>
+          <span id="sidebarCloudBadge" class="flex items-center gap-1.5 text-amber-300 font-semibold text-[10px]">
+            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+            <span class="sb-footer-text">Verificando...</span>
           </span>
-        </div>
+        </button>
         <div id="sidebarDbStats" class="sb-footer-text mt-1 text-[10px] text-emerald-200/60 truncate">0 veículos • 0 OS</div>
       </div>
     </aside>
@@ -1329,26 +1329,160 @@
     const CloudSync = {
       client: null,
       isConnected: false,
+      status: 'unconfigured', // 'unconfigured' | 'checking' | 'online' | 'partial' | 'error' | 'syncing'
+      lastError: '',
+      lastSyncAt: null,
+      lastCheckedAt: null,
+      lastCounts: { vehicles: 0, maintenance: 0, snapshots: 0, availability: 0 },
+
+      getCredentials() {
+        return {
+          url: (localStorage.getItem('deluna_sb_url') || Config.DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, ''),
+          key: (localStorage.getItem('deluna_sb_key') || Config.DEFAULT_SUPABASE_ANON_KEY || '').trim()
+        };
+      },
+
       init() {
-        const url = (localStorage.getItem('deluna_sb_url') || Config.DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-        const key = (localStorage.getItem('deluna_sb_key') || Config.DEFAULT_SUPABASE_ANON_KEY || '').trim();
-        if (url && key && window.supabase) {
-          try {
-            this.client = window.supabase.createClient(url, key);
-            this.isConnected = true;
-          } catch (_) { this.isConnected = false; }
+        const { url, key } = this.getCredentials();
+        this.client = null;
+        this.isConnected = false;
+        this.lastError = '';
+        if (!url || !key) {
+          this.status = 'unconfigured';
+          this.updateBadge();
+          return;
+        }
+        if (!window.supabase) {
+          this.status = 'error';
+          this.lastError = 'SDK Supabase não carregado (sem acesso ao CDN).';
+          this.updateBadge();
+          return;
+        }
+        try {
+          this.client = window.supabase.createClient(url, key);
+          this.status = 'checking';
+        } catch (err) {
+          this.status = 'error';
+          this.lastError = err?.message || 'Erro ao inicializar cliente Supabase.';
         }
         this.updateBadge();
       },
+
+      formatError(err, httpStatus = null) {
+        if (!err && (!httpStatus || httpStatus < 400)) return '';
+        const msg = String(err?.message || err || '').trim();
+        const code = err?.code || '';
+        if (httpStatus === 401 || httpStatus === 403 || code === '42501') {
+          return `Permissão negada (${httpStatus || code}): verifique a chave Anon ou política RLS no Supabase.`;
+        }
+        if (/failed to fetch|networkerror|load failed|abort/i.test(msg)) {
+          return 'Sem resposta do servidor Supabase (projeto pausado, URL incorreta ou sem internet).';
+        }
+        return [httpStatus ? `HTTP ${httpStatus}` : '', code, msg].filter(Boolean).join(' — ') || 'Falha desconhecida no Supabase.';
+      },
+
       updateBadge() {
         const el = document.getElementById('sidebarCloudBadge');
-        if (!el) return;
-        el.innerHTML = this.isConnected
-          ? `<span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span><span class="sb-footer-text">Supabase + IDB v6</span>`
-          : `<span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span><span class="sb-footer-text">IndexedDB v6</span>`;
+        const map = {
+          online: { dot: 'bg-emerald-400', txt: 'text-emerald-400', label: 'Supabase Online • IDB v7' },
+          checking: { dot: 'bg-amber-400 animate-pulse', txt: 'text-amber-300', label: 'Verificando Supabase...' },
+          syncing: { dot: 'bg-sky-400 animate-pulse', txt: 'text-sky-300', label: 'Sincronizando Nuvem...' },
+          partial: { dot: 'bg-amber-400', txt: 'text-amber-300', label: 'Supabase Parcial • IDB v7' },
+          error: { dot: 'bg-red-500', txt: 'text-red-400', label: 'Supabase Offline • IDB v7' },
+          unconfigured: { dot: 'bg-slate-400', txt: 'text-slate-300', label: 'Somente Local (IDB v7)' }
+        };
+        const st = map[this.status] || map.unconfigured;
+        if (el) {
+          el.className = `flex items-center gap-1.5 ${st.txt} font-semibold text-[10px]`;
+          el.title = this.lastError
+            ? `Erro Supabase: ${this.lastError}`
+            : (this.lastSyncAt ? `Última sincronização: ${Utils.formatDateTimeBR(this.lastSyncAt)}` : st.label);
+          el.innerHTML = `<span class="w-2 h-2 rounded-full ${st.dot} shrink-0"></span><span class="sb-footer-text">${st.label}</span>`;
+        }
+        this.renderConfigStatus();
       },
+
+      renderConfigStatus() {
+        const box = document.getElementById('cfgCloudStatusBox');
+        if (!box) return;
+        const badgeStyles = {
+          online: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+          checking: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+          syncing: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+          partial: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+          error: 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30',
+          unconfigured: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30'
+        };
+        const labelMap = {
+          online: 'Conectado (Leitura + Envio Ativos)',
+          checking: 'Verificando conexão real...',
+          syncing: 'Sincronizando dados...',
+          partial: 'Conectado parcialmente (algumas tabelas falharam)',
+          error: 'Offline / Erro de Conexão',
+          unconfigured: 'Não configurado (modo somente IndexedDB v7)'
+        };
+        box.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border ${badgeStyles[this.status] || badgeStyles.unconfigured}">
+            <div class="space-y-0.5 min-w-0">
+              <div class="font-bold text-xs">Status Supabase: ${labelMap[this.status] || this.status}</div>
+              ${this.lastError ? `<div class="text-[11px] break-words">Detalhe: ${Utils.escapeHTML(this.lastError)}</div>` : ''}
+              <div class="text-[10.5px] opacity-80">
+                ${this.lastSyncAt ? `Última sincronização: <strong>${Utils.formatDateTimeBR(this.lastSyncAt)}</strong>` : 'Aguardando primeira sincronização'}
+                ${this.lastCheckedAt ? ` • Verificado: ${Utils.formatDateTimeBR(this.lastCheckedAt)}` : ''}
+              </div>
+            </div>
+            <div class="text-[10.5px] font-semibold">
+              Banco Local: <strong>IndexedDB v${Config.DB_VERSION}</strong>
+            </div>
+          </div>
+        `;
+      },
+
+      async testConnection({ showToast = false } = {}) {
+        if (!this.client) this.init();
+        if (!this.client) {
+          if (showToast) UI.toast(this.lastError || 'Supabase não configurado.', 'error');
+          return { ok: false, error: this.lastError };
+        }
+        this.status = 'checking';
+        this.updateBadge();
+        try {
+          const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout (8s) ao conectar no Supabase.')), 8000));
+          const res = await Promise.race([
+            this.client.from('vehicles').select('placa', { count: 'exact', head: true }),
+            timeoutPromise
+          ]);
+          this.lastCheckedAt = new Date().toISOString();
+          if (res.error) {
+            this.isConnected = false;
+            this.status = 'error';
+            this.lastError = this.formatError(res.error, res.status);
+            this.updateBadge();
+            if (showToast) UI.toast(`Falha na conexão Supabase: ${this.lastError}`, 'error');
+            return { ok: false, error: this.lastError };
+          }
+          this.isConnected = true;
+          this.status = 'online';
+          this.lastError = '';
+          this.updateBadge();
+          if (showToast) UI.toast(`Supabase Online! (${res.count ?? 0} veículo(s) na nuvem)`, 'success');
+          return { ok: true, count: res.count ?? 0 };
+        } catch (err) {
+          this.lastCheckedAt = new Date().toISOString();
+          this.isConnected = false;
+          this.status = 'error';
+          this.lastError = this.formatError(err);
+          this.updateBadge();
+          if (showToast) UI.toast(`Supabase indisponível: ${this.lastError}`, 'error');
+          return { ok: false, error: this.lastError };
+        }
+      },
+
       async pullSummary() {
-        if (!this.isConnected || !this.client) return false;
+        if (!this.client) this.init();
+        if (!this.client) return false;
+        this.status = 'syncing';
+        this.updateBadge();
         try {
           const [vRes, mRes, sRes, aRes] = await Promise.all([
             this.client.from('vehicles').select('*').limit(2000),
@@ -1356,7 +1490,28 @@
             this.client.from('daily_maint_snapshots').select('*').order('ref_date', { ascending: false }).limit(4000),
             this.client.from('daily_availability').select('*').order('ref_date', { ascending: false }).limit(500)
           ]);
-          if (vRes.data?.length) {
+
+          const results = [
+            ['vehicles', vRes], ['maintenance', mRes],
+            ['daily_maint_snapshots', sRes], ['daily_availability', aRes]
+          ];
+          const errors = results
+            .filter(([, r]) => r.error)
+            .map(([name, r]) => `${name}: ${this.formatError(r.error, r.status)}`);
+
+          this.lastCheckedAt = new Date().toISOString();
+          if (errors.length === results.length) {
+            this.isConnected = false;
+            this.status = 'error';
+            this.lastError = errors[0];
+            this.updateBadge();
+            return false;
+          }
+
+          let anyLoaded = false;
+          if (!vRes.error && vRes.data?.length) {
+            anyLoaded = true;
+            this.lastCounts.vehicles = vRes.data.length;
             await repo.bulkPut('vehicles', vRes.data.map(v => ({
               placa: v.placa, marca: v.marca||'', modelo: v.modelo||'', ano: v.ano||'', tipo: v.tipo||'',
               categoria: v.categoria||'', energia: v.energia||'', proprietario: v.proprietario||'',
@@ -1366,7 +1521,9 @@
               disponibilidade: v.disponibilidade||'', extraFields: v.extra_fields||{}, ativoNaBase: v.ativo_na_base !== false, updatedAt: v.updated_at
             })));
           }
-          if (mRes.data?.length) {
+          if (!mRes.error && mRes.data?.length) {
+            anyLoaded = true;
+            this.lastCounts.maintenance = mRes.data.length;
             await repo.bulkPut('maintenance', mRes.data.map(o => ({
               os: o.os, osOficina: o.os_oficina||'', placa: o.placa, modelo: o.modelo||'', tipo: o.tipo||'',
               status: o.status||'', oficina: o.oficina||'', embarcador: o.embarcador||'', unidadeOperacional: o.unidade_operacional||'Sem Base',
@@ -1377,7 +1534,9 @@
               firstRefDate: o.first_ref_date, lastRefDate: o.data_referencia, refDates: o.ref_dates||[], isClosed: !!o.is_closed, historyLog: o.history_log||[]
             })));
           }
-          if (sRes.data?.length) {
+          if (!sRes.error && sRes.data?.length) {
+            anyLoaded = true;
+            this.lastCounts.snapshots = sRes.data.length;
             await repo.clearStore('dailyMaintSnapshots');
             await repo.bulkPut('dailyMaintSnapshots', sRes.data.map(s => ({
               id: s.id, refDate: s.ref_date, os: s.os, osOficina: s.os_oficina||'', placa: s.placa, modelo: s.modelo||'',
@@ -1387,7 +1546,9 @@
               statusOrcamento: s.status_orcamento||'', custoEstimado: s.custo_estimado, custoAprovado: s.custo_aprovado, desconto: s.desconto
             })));
           }
-          if (aRes.data?.length) {
+          if (!aRes.error && aRes.data?.length) {
+            anyLoaded = true;
+            this.lastCounts.availability = aRes.data.length;
             await repo.bulkPut('dailyAvailability', aRes.data.map(a => ({
               refDate: a.ref_date, statusCompletude: a.status_completude, totalAtivos: a.total_ativos,
               disponiveis: a.disponiveis, emManutencao: a.em_manutencao, emSinistro: a.em_sinistro,
@@ -1395,18 +1556,189 @@
               pctIndisponibilidade: Number(a.pct_indisponibilidade), porBase: a.bases_breakdown||{}
             })));
           }
+
+          // Tabelas opcionais de SLA (não falham o status geral caso ainda não existam no banco)
+          try {
+            const [srRes, sgRes] = await Promise.all([
+              this.client.from('sla_reservations').select('*').limit(1000),
+              this.client.from('sla_glosas').select('*').limit(1000)
+            ]);
+            if (!srRes.error && srRes.data?.length) await repo.bulkPut('slaReservations', srRes.data);
+            if (!sgRes.error && sgRes.data?.length) await repo.bulkPut('slaGlosas', sgRes.data);
+          } catch (_) {}
+
+          this.isConnected = true;
+          this.lastSyncAt = new Date().toISOString();
+          if (errors.length > 0) {
+            this.status = 'partial';
+            this.lastError = errors.join(' | ');
+          } else {
+            this.status = 'online';
+            this.lastError = '';
+          }
+          this.updateBadge();
+          return anyLoaded || errors.length === 0;
+        } catch (err) {
+          this.lastCheckedAt = new Date().toISOString();
+          this.isConnected = false;
+          this.status = 'error';
+          this.lastError = this.formatError(err);
+          this.updateBadge();
+          return false;
+        }
+      },
+
+      async _upsertChunked(table, rows, onConflict, chunkSize = 400) {
+        if (!this.client || !rows?.length) return { ok: true, count: 0 };
+        let sent = 0;
+        for (let i = 0; i < rows.length; i += chunkSize) {
+          const batch = rows.slice(i, i + chunkSize);
+          const { error, status } = await this.client.from(table).upsert(batch, { onConflict });
+          if (error) return { ok: false, count: sent, error: `${table}: ${this.formatError(error, status)}` };
+          sent += batch.length;
+        }
+        return { ok: true, count: sent };
+      },
+
+      async pushFleetData({ showToast = false } = {}) {
+        if (!this.client) this.init();
+        if (!this.client) {
+          if (showToast) UI.toast('Supabase não configurado para envio.', 'error');
+          return { ok: false, error: 'Supabase não configurado.' };
+        }
+        const [vehicles, maintenance, snapshots, avail] = await Promise.all([
+          repo.getAll('vehicles'),
+          repo.getAll('maintenance'),
+          repo.getAll('dailyMaintSnapshots'),
+          repo.getAll('dailyAvailability')
+        ]);
+
+        const prevStatus = this.status;
+        this.status = 'syncing';
+        this.updateBadge();
+
+        try {
+          const nowISO = new Date().toISOString();
+          const vRows = vehicles.filter(v => v.placa).map(v => ({
+            placa: v.placa, marca: v.marca||'', modelo: v.modelo||'', ano: v.ano||'', tipo: v.tipo||'',
+            categoria: v.categoria||'', energia: v.energia||'', proprietario: v.proprietario||'',
+            aquisicao: v.aquisicao||'', data_aquisicao: v.dataAquisicao||null, data_inicio_operacao: v.dataInicioOperacao||null,
+            motorista: v.motorista||'', embarcador: v.embarcador||'', unidade_operacional: v.unidadeOperacional||'Sem Base',
+            finalidade: v.finalidade||'', renavam: v.renavam||'', chassi: v.chassi||'', status: v.status||'',
+            disponibilidade: v.disponibilidade||'', extra_fields: v.extraFields||{}, ativo_na_base: v.ativoNaBase !== false,
+            updated_at: v.updatedAt || nowISO
+          }));
+          const mRows = maintenance.filter(o => o.os).map(o => ({
+            os: o.os, os_oficina: o.osOficina||'', placa: o.placa||'', modelo: o.modelo||'', tipo: o.tipo||'',
+            status: o.status||'', oficina: o.oficina||'', embarcador: o.embarcador||'', unidade_operacional: o.unidadeOperacional||'Sem Base',
+            problema: o.problema||'', entrada: o.entrada||null, previsao_saida: o.previsaoSaida||null, saida_real: o.saidaReal||null,
+            dias_na_oficina: o.diasNaOficina ?? null, km_entrada: o.kmEntrada||'', status_orcamento: o.statusOrcamento||'',
+            custo_estimado: o.custoEstimado ?? null, custo_aprovado: o.custoAprovado ?? null, desconto: o.desconto ?? null,
+            motivo_reprovacao: o.motivoReprovacao||'', cliente: o.cliente||'',
+            first_ref_date: o.firstRefDate||null, data_referencia: o.lastRefDate||null,
+            ref_dates: o.refDates||[], is_closed: !!o.isClosed, history_log: o.historyLog||[]
+          }));
+          const sRows = snapshots.filter(s => s.id).map(s => ({
+            id: s.id, ref_date: s.refDate||null, os: s.os||'', os_oficina: s.osOficina||'', placa: s.placa||'', modelo: s.modelo||'',
+            tipo: s.tipo||'', status: s.status||'', oficina: s.oficina||'', embarcador: s.embarcador||'',
+            unidade_operacional: s.unidadeOperacional||'Sem Base', problema: s.problema||'', entrada: s.entrada||null,
+            previsao_saida: s.previsaoSaida||null, saida_real: s.saidaReal||null, dias_na_oficina: s.diasNaOficina ?? null,
+            status_orcamento: s.statusOrcamento||'', custo_estimado: s.custoEstimado ?? null,
+            custo_aprovado: s.custoAprovado ?? null, desconto: s.desconto ?? null
+          }));
+          const aRows = avail.filter(a => a.refDate).map(a => ({
+            ref_date: a.refDate, status_completude: a.statusCompletude||'completo',
+            total_ativos: a.totalAtivos||0, disponiveis: a.disponiveis||0,
+            em_manutencao: a.emManutencao||0, em_sinistro: a.emSinistro||0,
+            outros_indisponiveis: a.outrosIndisponiveis||0,
+            pct_disponibilidade: Number(a.pctDisponibilidade||0),
+            pct_indisponibilidade: Number(a.pctIndisponibilidade||0),
+            bases_breakdown: a.porBase||{}
+          }));
+
+          const results = [
+            await this._upsertChunked('vehicles', vRows, 'placa'),
+            await this._upsertChunked('maintenance', mRows, 'os'),
+            await this._upsertChunked('daily_maint_snapshots', sRows, 'id'),
+            await this._upsertChunked('daily_availability', aRows, 'ref_date')
+          ];
+          const errs = results.filter(r => !r.ok).map(r => r.error);
+          this.lastCheckedAt = nowISO;
+
+          if (errs.length === results.length) {
+            this.status = 'error';
+            this.isConnected = false;
+            this.lastError = errs[0];
+            this.updateBadge();
+            if (showToast) UI.toast(`Falha ao enviar para Supabase: ${this.lastError}`, 'error');
+            return { ok: false, error: this.lastError };
+          }
+          this.isConnected = true;
+          this.lastSyncAt = nowISO;
+          if (errs.length > 0) {
+            this.status = 'partial';
+            this.lastError = errs.join(' | ');
+            this.updateBadge();
+            if (showToast) UI.toast(`Envio parcial ao Supabase: ${errs[0]}`, 'info');
+            return { ok: true, partial: true, error: this.lastError };
+          }
+          this.status = 'online';
+          this.lastError = '';
+          this.updateBadge();
+          const totSent = vRows.length + mRows.length + sRows.length + aRows.length;
+          if (showToast) UI.toast(`Nuvem atualizada via upsert (${vRows.length} veículos, ${mRows.length} OS)!`, 'success');
+          return { ok: true, sent: totSent };
+        } catch (err) {
+          this.status = prevStatus === 'online' ? 'error' : 'error';
+          this.isConnected = false;
+          this.lastError = this.formatError(err);
+          this.updateBadge();
+          if (showToast) UI.toast(`Erro ao enviar dados ao Supabase: ${this.lastError}`, 'error');
+          return { ok: false, error: this.lastError };
+        }
+      },
+
+      async pushSlaRecords(resRec = null, glosaRec = null) {
+        if (!this.client) return false;
+        try {
+          if (resRec) await this.client.from('sla_reservations').upsert([resRec], { onConflict: 'occurrence_id' });
+          if (glosaRec) await this.client.from('sla_glosas').upsert([glosaRec], { onConflict: 'occurrence_id' });
           return true;
         } catch (_) { return false; }
       },
+
+      async pushAllLocalToCloud({ showToast = true } = {}) {
+        const res = await this.pushFleetData({ showToast });
+        if (res.ok) {
+          try {
+            const [srs, sgs] = await Promise.all([repo.getAll('slaReservations'), repo.getAll('slaGlosas')]);
+            if (srs.length) await this.client.from('sla_reservations').upsert(srs, { onConflict: 'occurrence_id' });
+            if (sgs.length) await this.client.from('sla_glosas').upsert(sgs, { onConflict: 'occurrence_id' });
+          } catch (_) {}
+          await AuditService.log('Sync Nuvem (Push)', 'Local', res.partial ? 'Parcial' : 'Supabase atualizado');
+        }
+        return res;
+      },
+
       async manualSync() {
-        UI.toast('Sincronizando planilhas do repositório e nuvem...', 'info');
-        await this.pullSummary();
-        await Promise.all([
-          RepoAutoSync.syncAll({ force: true })
-        ]);
+        UI.toast('Sincronizando nuvem (Supabase) e planilhas do repositório...', 'info');
+        const repoUpdated = await RepoAutoSync.syncAll({ force: true });
+        let sbResult;
+        if (repoUpdated && AppState.vehicles.length > 0) {
+          sbResult = await this.pushFleetData({ showToast: false });
+        } else {
+          const pulled = await this.pullSummary();
+          sbResult = { ok: pulled, error: this.lastError };
+        }
         await App.reloadFromDB();
-        await AuditService.log('Sincronização', '—', 'Sincronização manual concluída');
-        UI.toast('Dados sincronizados com sucesso!', 'success');
+        await AuditService.log('Sincronização', '—', sbResult.ok ? 'Supabase + Repositório OK' : `Somente local (${this.lastError || 'offline'})`);
+        if (sbResult.ok && this.status === 'online') {
+          UI.toast('Sincronização concluída (Supabase Online + Repositório)!', 'success');
+        } else if (this.status === 'partial') {
+          UI.toast(`Sincronizado parcialmente com Supabase: ${this.lastError}`, 'info');
+        } else {
+          UI.toast(`Dados locais atualizados. Supabase offline/erro: ${this.lastError || 'verifique Configurações'}`, 'error');
+        }
       }
     };
 
@@ -1675,7 +2007,8 @@
             let msg = '';
             if (detected === 'frota_manutencao') {
               await Importers.processFleetWorkbook(wb, file.name);
-              msg = `Frota & Manutenção importada (${AppState.vehicles.length} veículos, ${AppState.maintenance.length} OS).`;
+              const pRes = await CloudSync.pushFleetData({ showToast: false });
+              msg = `Frota & Manutenção importada (${AppState.vehicles.length} veículos, ${AppState.maintenance.length} OS)${pRes.ok ? ' e enviada ao Supabase' : ' (salva localmente)'}.`;
             } else if (detected === 'combustivel') {
               await Importers.processFuelWorkbook(wb, file.name);
               msg = `Combustível importado (${AppState.fuelData?.placas?.length || 0} placas, ${AppState.fuelData?.rawCube?.length || 0} tuplas no cubo).`;
@@ -1699,6 +2032,7 @@
               msg = `Endereços de bases atualizados (${cnt} bases mapeadas).`;
             } else if (detected === 'sinistros' || detected === 'manutencao_avulsa') {
               const cnt = await Importers.processStandaloneMaintOrSinistro(wb, file.name, detected === 'sinistros');
+              CloudSync.pushFleetData({ showToast: false });
               msg = `${detected === 'sinistros' ? 'Sinistros' : 'Manutenção'} importados (${cnt} ocorrências).`;
             } else {
               UI.toast(`Estrutura de "${file.name}" não reconhecida automaticamente.`, 'error');
@@ -5820,14 +6154,16 @@
         const plRes = document.getElementById('slaPlRes')?.value.trim().toUpperCase() || '';
         const gVal = Number(document.getElementById('slaGlosaVal')?.value || 0);
         const gFat = document.getElementById('slaGlosaFat')?.value.trim() || '';
+        let resRec = null, glosaRec = null;
         if (prot || plRes) {
-          const rec = { occurrence_id: os, placa, locadora, protocolo: prot, placa_reserva: plRes, updated_at: new Date().toISOString() };
-          await repo.put('slaReservations', rec);
+          resRec = { occurrence_id: os, placa, locadora, protocolo: prot, placa_reserva: plRes, updated_at: new Date().toISOString() };
+          await repo.put('slaReservations', resRec);
         }
         if (gVal > 0 || gFat) {
-          const rec = { occurrence_id: os, placa, locadora, valor_glosa: gVal, numero_fatura: gFat, updated_at: new Date().toISOString() };
-          await repo.put('slaGlosas', rec);
+          glosaRec = { occurrence_id: os, placa, locadora, valor_glosa: gVal, numero_fatura: gFat, updated_at: new Date().toISOString() };
+          await repo.put('slaGlosas', glosaRec);
         }
+        if (resRec || glosaRec) CloudSync.pushSlaRecords(resRec, glosaRec);
         await AuditService.log('SLA Reserva/Glosa', os, `Prot: ${prot || '—'} | Glosa: ${Utils.formatCurrency(gVal)}`, { placa });
         UI.closeModal();
         await App.reloadFromDB();
@@ -6065,6 +6401,7 @@
 
             <div class="surface rounded-xl p-5 space-y-4 text-xs">
               <h2 class="text-sm font-bold text-main border-b border-std pb-2">Integração API REST &amp; Supabase Cloud</h2>
+              <div id="cfgCloudStatusBox"></div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><label class="block font-bold text-sec mb-1">Supabase Project URL</label><input id="cfgSbUrl" value="${Utils.escapeHTML(sbUrl)}" class="w-full px-3 py-2 ui-input"/></div>
                 <div><label class="block font-bold text-sec mb-1">Supabase Anon Key</label><input id="cfgSbKey" type="password" value="${Utils.escapeHTML(sbKey)}" class="w-full px-3 py-2 ui-input"/></div>
@@ -6072,13 +6409,16 @@
                 <div><label class="block font-bold text-sec mb-1">REST API Bearer Token</label><input id="cfgApiTok" type="password" value="${Utils.escapeHTML(s.apiBearerToken || '')}" class="w-full px-3 py-2 ui-input"/></div>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button onclick="Views.saveIntegrations()" class="btn-primary px-4 py-2 rounded-lg font-semibold cursor-pointer">Salvar Integrações</button>
-                <button onclick="ExportEngine.exportBackupJSON()" class="btn-ghost px-4 py-2 rounded-lg font-semibold cursor-pointer">Baixar Backup JSON</button>
-                <button onclick="document.getElementById('backupFileInput').click()" class="btn-ghost px-4 py-2 rounded-lg font-semibold cursor-pointer">Restaurar Backup JSON</button>
+                <button onclick="Views.saveIntegrations()" class="btn-primary px-4 py-2 rounded-lg font-semibold cursor-pointer">Salvar &amp; Testar Conexão</button>
+                <button onclick="CloudSync.testConnection({ showToast: true })" class="btn-ghost px-3.5 py-2 rounded-lg font-semibold cursor-pointer">Testar Conexão</button>
+                <button onclick="CloudSync.pushAllLocalToCloud({ showToast: true })" class="btn-ghost px-3.5 py-2 rounded-lg font-semibold cursor-pointer">Enviar Local → Nuvem (Upsert)</button>
+                <button onclick="ExportEngine.exportBackupJSON()" class="btn-ghost px-3.5 py-2 rounded-lg font-semibold cursor-pointer">Baixar Backup JSON</button>
+                <button onclick="document.getElementById('backupFileInput').click()" class="btn-ghost px-3.5 py-2 rounded-lg font-semibold cursor-pointer">Restaurar Backup JSON</button>
               </div>
             </div>
           </div>
         `;
+        CloudSync.renderConfigStatus();
       },
       async saveSettings() {
         const prevMeta = AppState.settings.metaDisponibilidade;
@@ -6101,8 +6441,8 @@
         AppState.settings.apiBearerToken = document.getElementById('cfgApiTok').value.trim();
         await repo.put('settings', AppState.settings);
         CloudSync.init();
-        await AuditService.log('Integrações', '—', 'Credenciais Supabase / API atualizadas');
-        UI.toast('Integrações atualizadas!', 'success');
+        const res = await CloudSync.testConnection({ showToast: true });
+        await AuditService.log('Integrações', '—', res.ok ? 'Supabase validado e online' : `Credenciais salvas (erro: ${res.error || 'offline'})`);
       },
 
       /* -----------------------------------------------------------------------
